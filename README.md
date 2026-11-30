@@ -1,0 +1,188 @@
+# wisdom-extractor
+
+Summarize articles, web pages, and YouTube transcripts with an LLM. Each summary
+takes two calls: a classifier identifies the kind of document, then a
+summarizer reads the whole source and writes a structured summary with the
+technique that suits it. The summary streams into the page as it is written.
+
+## Set up
+
+Requires Python 3.10 or newer and uses only the standard library. It calls any
+OpenAI-compatible chat completions API and needs a key:
+
+```bash
+cp .env.example .env        # then put your key in .env
+# or export OPENROUTER_API_KEY=...        # OPENAI_API_KEY also works
+# optional: SUMMARIZER_MODEL (default openai/gpt-4.1-mini), or
+# SUMMARIZER_API_KEY with SUMMARIZER_BASE_URL for another provider
+```
+
+`.env` is loaded from the current directory, then from the script directory.
+Shell exports take precedence over the file. It is gitignored, so keys stay
+local.
+
+## Web UI
+
+Start the local server (it binds to `127.0.0.1` by default):
+
+```bash
+python3 web_ui.py            # then open http://127.0.0.1:8000/
+python3 web_ui.py --port 9000
+python3 web_ui.py --host 0.0.0.0   # expose on your network
+```
+
+Paste an article and press **Summarize**. The classifier first identifies the
+article type and picks the matching technique, then the summary appears section
+by section as the model writes it. The progress bar estimates the run from the
+average of your previous summaries, and the result shows the run time and the
+estimated API cost.
+
+Finished summaries appear in the history sidebar and are stored in
+`~/.local/share/wisdom-extractor/history.json` (or under `XDG_DATA_HOME`).
+Use **More detail** or **Less detail** on a summary to generate a new version
+from the same source. History keeps each version and the source text used to
+generate it. To adjust an older summary created without saved source text,
+summarize the original source again.
+
+Open **Supported summary types** in the sidebar, or visit `/types`, to see every
+content type and the approach it uses.
+
+## Chrome extension
+
+A small Manifest V3 Chrome extension lives in `chrome-extension/`. With the web
+server running, visit `/extension` (or click **Chrome extension** in the
+sidebar) to download the zip. Unzip it, open `chrome://extensions`, enable
+Developer mode, and choose **Load unpacked** for the
+`wisdom-extractor-chrome` folder.
+
+Clicking the toolbar icon on a page sends its text to the web UI's
+`/api/summarize` endpoint, shows a confirmation toast, and leaves the page
+where it is. The History sidebar shows the request as **Processing** as soon as
+the server accepts it, then refreshes automatically when the summary finishes.
+The extension uses `activeTab` page access only and reads the page only when
+clicked.
+
+### YouTube videos
+
+Click the icon on a YouTube video to summarize its transcript. The server never
+contacts YouTube: YouTube blocks most datacenter IP ranges and now requires a
+proof-of-origin token for captions, so a server on a VPS cannot fetch
+transcripts reliably. Instead the extension reads the captions in your browser
+session and posts the timed cues to `/api/summarize` as a `youtube` object:
+
+```json
+{"youtube": {"video_id": "dQw4w9WgXcQ", "title": "…", "channel": "…",
+             "published": "2026-03-01", "duration_seconds": 212,
+             "language": "en", "caption_kind": "asr",
+             "cues": [{"start_ms": 0, "duration_ms": 2000, "text": "…"}]},
+ "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"}
+```
+
+`youtube_transcript.py` drops sound-only cues such as `[Music]`, then joins the
+cues into lines that break at speaker changes (`>>`), long pauses, and sentence
+ends, with a length cap for automatic captions that have no punctuation. The
+classifier is told the text is a video transcript (and whether the captions were
+automatic), and the History sidebar labels the entry **YouTube**. Videos without
+captions are reported as errors; there is no speech-to-text fallback.
+
+A YouTube Data API key does not help here: the API's `captions.download`
+requires OAuth as the video's owner, so it cannot fetch other channels'
+transcripts.
+
+The zip served by the web UI is configured for the address you used to
+download it, so a browser on another machine sends pages back to the same
+server. For example, start the server with `--host 0.0.0.0`, open
+`http://<server-address>:8000/extension` from the browser, and download it
+there. The source folder in `chrome-extension/` defaults to
+`http://127.0.0.1:8000`.
+
+To change the server address after installation, open
+`chrome://extensions`, click **Details** on Wisdom Extractor, then
+**Extension options**. Enter the address you use, for example
+`http://orca:8000`, and save. Chrome will ask for permission to access that
+host. Alternatively, download the zip again from the new address, or update
+`SERVER_ORIGIN` in `background.js` and the matching `host_permissions` in
+`manifest.json`.
+
+
+## How a summary is made
+
+`summarize_article.py` runs two agents:
+
+1. A **classifier** identifies the kind of document, its publication, author,
+   and date clues, and lists publisher noise such as navigation, captions, and
+   related-story links.
+2. A **summarizer** reads the whole source with the classifier's report and
+   writes the summary using a technique that suits that kind of document: an
+   argument map for opinion columns, a 5W1H inverted pyramid for news, IMRaD for
+   research, speaker positions for interviews, steps for how-tos, and so on.
+   It writes Markdown, which is streamed and split into the summary's sections.
+
+Quotes are checked mechanically: each must be an exact substring of the source.
+A quote that is not found keeps its wording but loses its quotation marks, so
+the summary never presents it as verbatim; the result lists it under
+`checks.unquoted`. The target length scales with the source (about one word in
+eight, between 60 and 400 words) and with the chosen detail level.
+
+The same pipeline runs from the command line:
+
+```bash
+python3 summarize_article.py article.txt
+python3 summarize_article.py article.txt --detail brief -o summary.md --json summary.json
+cat article.txt | python3 summarize_article.py -
+```
+
+Sources up to 250,000 characters are sent in full; the classifier reads the
+first 60,000.
+
+### Model thinking
+
+Many current models "think" before answering, which can multiply the time and
+output tokens of a run without improving a summary much. On OpenRouter the
+summarizer turns thinking off by sending `reasoning: {"effort": "none"}`. Set
+`SUMMARIZER_REASONING` to `low`, `medium`, or another effort to turn it back on,
+or to `default` to send nothing and use the model's own default. If a model
+rejects the setting, the request is retried with `minimal`, then `low`, then
+without a setting, and the accepted value is remembered for that model while
+the server runs. Other providers
+receive no reasoning setting.
+
+### Time limits
+
+The web server bounds long runs with `SUMMARIZER_DEADLINE` (pipeline budget,
+default 420s) and `SUMMARIZER_JOB_TIMEOUT` (hard job cap, default 480s). If a
+provider call stalls, `SUMMARIZER_TIMEOUT` (default 60s, the longest wait for
+the next piece of a reply) and `SUMMARIZER_RETRIES` (default 1) apply per call.
+The result records token usage and the provider-reported cost when the API
+returns it.
+
+## Compare models
+
+`compare_models.py` summarizes the same sources with several models and reports
+the time until the first words appear, the total time, the cost, how often the
+length hit its target, and quotes that were not found in the source. It reads
+the sources saved in your history and any text files you add, and it writes
+`report.md`, `summaries.md` (every model's summary side by side, plus the one
+the old pipeline saved) and `results.json` to `comparison/<timestamp>/`, which
+is gitignored.
+
+```bash
+python3 compare_models.py --add examples/*.txt
+python3 compare_models.py --models deepseek/deepseek-v4.1-flash-1017 anthropic/claude-haiku-5.5 \
+    --add my-articles/*.txt --judge openai/gpt-6.1-terra
+```
+
+It makes real, billed API calls and asks before starting (`--yes` skips the
+question). `--judge MODEL` also has a separate model list factual errors in each
+summary (omissions do not count); a judge that is also being compared may favor
+its own summaries. History keeps source text only for summaries made since the
+More/Less detail feature, so older entries are skipped.
+
+## Tests
+
+```bash
+python3 -m unittest discover -s tests -v
+```
+
+Tests use the standard library and fake LLM clients; they make no network
+calls.

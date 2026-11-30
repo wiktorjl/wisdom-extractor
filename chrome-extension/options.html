@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wisdom Extractor settings</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #f7f8fb;
+    --bg-glow:
+      radial-gradient(900px 460px at 85% -12%, rgba(79, 70, 229, .085) 0%, transparent 62%),
+      radial-gradient(660px 380px at 10% -10%, rgba(6, 182, 212, .06) 0%, transparent 60%);
+    --surface: #ffffff;
+    --surface-2: #f3f5f9;
+    --surface-hover: #eceff6;
+    --surface-highlight: rgba(255, 255, 255, .92);
+    --border: rgba(15, 23, 42, .09);
+    --border-strong: rgba(15, 23, 42, .18);
+    --ink: #0f172a;
+    --ink-soft: #475569;
+    --muted: #64748b;
+    --accent: #4f46e5;
+    --accent-hover: #4338ca;
+    --accent-text: #4338ca;
+    --accent-border: rgba(79, 70, 229, .24);
+    --accent-2: #06b6d4;
+    --accent-shadow: 0 8px 20px -4px rgba(79, 70, 229, .36);
+    --ring: rgba(79, 70, 229, .22);
+    --ok-bg: rgba(16, 185, 129, .11);
+    --ok-border: rgba(16, 185, 129, .28);
+    --ok-text: #047857;
+    --warn-bg: rgba(245, 158, 11, .12);
+    --warn-border: rgba(245, 158, 11, .30);
+    --warn-text: #b45309;
+    --err-bg: rgba(239, 68, 68, .085);
+    --err-border: rgba(239, 68, 68, .26);
+    --err-text: #b91c1c;
+    --shadow: 0 1px 2px rgba(15, 23, 42, .04), 0 14px 34px -10px rgba(15, 23, 42, .09);
+    --font-sans: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --bg: #090a0f;
+      --bg-glow:
+        radial-gradient(900px 460px at 85% -14%, rgba(99, 102, 241, .15) 0%, transparent 64%),
+        radial-gradient(660px 380px at 10% -14%, rgba(34, 211, 238, .08) 0%, transparent 60%);
+      --surface: #11131b;
+      --surface-2: #171a25;
+      --surface-hover: #1e2230;
+      --surface-highlight: rgba(255, 255, 255, .055);
+      --border: rgba(255, 255, 255, .085);
+      --border-strong: rgba(255, 255, 255, .17);
+      --ink: #f3f5f9;
+      --ink-soft: #a7b1c4;
+      --muted: #768198;
+      --accent: #6366f1;
+      --accent-hover: #7579f8;
+      --accent-text: #9398ff;
+      --accent-border: rgba(129, 140, 248, .30);
+      --accent-2: #22d3ee;
+      --accent-shadow: 0 8px 24px -4px rgba(99, 102, 241, .45);
+      --ring: rgba(129, 140, 248, .32);
+      --ok-bg: rgba(16, 185, 129, .14);
+      --ok-border: rgba(52, 211, 153, .28);
+      --ok-text: #34d399;
+      --warn-bg: rgba(245, 158, 11, .14);
+      --warn-border: rgba(251, 191, 36, .30);
+      --warn-text: #fbbf24;
+      --err-bg: rgba(239, 68, 68, .14);
+      --err-border: rgba(248, 113, 113, .30);
+      --err-text: #fca5a5;
+      --shadow: 0 1px 2px rgba(0, 0, 0, .35), 0 18px 40px -12px rgba(0, 0, 0, .58);
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh;
+    color: var(--ink);
+    font: 15px/1.6 var(--font-sans);
+    background-color: var(--bg);
+    background-image: var(--bg-glow);
+    background-attachment: fixed;
+    -webkit-font-smoothing: antialiased;
+  }
+  button, input { font: inherit; color: inherit; }
+  .page { max-width: 660px; margin: 0 auto; padding: 44px 24px 72px; }
+  .brand { display: flex; align-items: center; gap: 12px; margin-bottom: 26px; }
+  .brand-mark {
+    width: 40px; height: 40px; border-radius: 11px; flex: none;
+    display: grid; place-items: center;
+    background: linear-gradient(135deg, var(--accent) 0%, var(--accent-2) 100%);
+    color: #ffffff;
+    box-shadow: var(--accent-shadow), inset 0 1px 0 rgba(255, 255, 255, .28);
+  }
+  .brand-mark svg { width: 20px; height: 20px; display: block; }
+  .brand h1 { margin: 0; font-size: 18px; font-weight: 680; line-height: 1.2; letter-spacing: -.02em; }
+  .brand p { margin: 2px 0 0; font-size: 11.5px; color: var(--muted); }
+  .card {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 20px; padding: 28px;
+    box-shadow: var(--shadow), inset 0 1px 0 var(--surface-highlight);
+  }
+  h2 { margin: 0 0 8px; font-size: 24px; font-weight: 700; line-height: 1.2; letter-spacing: -.03em; }
+  .intro { margin: 0 0 22px; color: var(--ink-soft); }
+  label {
+    display: block; margin-bottom: 7px; font-size: 11.5px; font-weight: 650;
+    letter-spacing: .08em; text-transform: uppercase; color: var(--accent-text);
+  }
+  input[type="text"] {
+    width: 100%; border: 1px solid var(--border); border-radius: 11px;
+    background: var(--surface-2); color: var(--ink); padding: 11px 14px;
+    outline: 0; transition: border-color .15s ease, box-shadow .15s ease, background-color .15s ease;
+  }
+  input[type="text"]:focus {
+    background: var(--surface);
+    border-color: var(--accent-border);
+    box-shadow: 0 0 0 3.5px var(--ring);
+  }
+  .hint { margin: 9px 0 0; color: var(--muted); font-size: 13px; }
+  .row { display: flex; align-items: center; gap: 10px; margin-top: 20px; flex-wrap: wrap; }
+  .primary {
+    border: 0; border-radius: 11px; padding: 10px 20px;
+    background: var(--accent);
+    background-image: linear-gradient(180deg, rgba(255, 255, 255, .12), rgba(255, 255, 255, 0));
+    color: #ffffff; font-weight: 600; cursor: pointer;
+    box-shadow: var(--accent-shadow), inset 0 1px 0 rgba(255, 255, 255, .20);
+    transition: transform .15s ease, background-color .15s ease;
+  }
+  .primary:hover { background-color: var(--accent-hover); transform: translateY(-1px); }
+  .ghost {
+    border: 1px solid var(--border); border-radius: 11px; padding: 9px 16px;
+    background: var(--surface); color: var(--ink-soft); font-weight: 550; cursor: pointer;
+    transition: background-color .15s ease, border-color .15s ease, color .15s ease;
+  }
+  .ghost:hover { background: var(--surface-hover); border-color: var(--border-strong); color: var(--ink); }
+  .status {
+    display: none; margin-top: 18px; padding: 11px 14px; border-radius: 11px;
+    font-size: 13.5px; line-height: 1.5; white-space: pre-wrap;
+  }
+  .status.ok { display: block; background: var(--ok-bg); border: 1px solid var(--ok-border); color: var(--ok-text); }
+  .status.warn { display: block; background: var(--warn-bg); border: 1px solid var(--warn-border); color: var(--warn-text); }
+  .status.error { display: block; background: var(--err-bg); border: 1px solid var(--err-border); color: var(--err-text); }
+  .foot { margin: 20px 0 0; color: var(--muted); font-size: 12.5px; }
+  code {
+    background: var(--surface-2); border: 1px solid var(--border);
+    border-radius: 6px; padding: 1px 6px; color: var(--ink);
+    font: 12.5px/1.45 var(--font-mono); overflow-wrap: anywhere;
+  }
+  @media (max-width: 520px) {
+    .page { padding: 26px 16px 50px; }
+    .card { padding: 20px; border-radius: 16px; }
+    .row { align-items: stretch; flex-direction: column; }
+    .primary, .ghost { width: 100%; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="brand">
+    <div class="brand-mark" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 3l2.6 5.4L20 11l-5.4 2.6L12 19l-2.6-5.4L4 11l5.4-2.6L12 3z"/>
+      </svg>
+    </div>
+    <div><h1>Wisdom Extractor</h1><p>Extension settings</p></div>
+  </div>
+
+  <main class="card">
+    <h2>Server address</h2>
+    <p class="intro">Enter the address you use to open the Wisdom Extractor web app. The extension
+    sends the page you are reading to this server.</p>
+
+    <form id="settings">
+      <label for="origin">Server URL</label>
+      <input id="origin" name="origin" type="text" inputmode="url" autocomplete="url"
+             spellcheck="false" placeholder="http://orca:8000" required>
+      <p class="hint">Use just the origin, for example <code>http://orca:8000</code> or
+      <code>http://127.0.0.1:8000</code>.</p>
+      <div class="row">
+        <button class="primary" type="submit">Save server address</button>
+        <button class="ghost" type="button" id="reset">Use default</button>
+      </div>
+    </form>
+
+    <div class="status" id="status" role="status" aria-live="polite"></div>
+    <p class="foot">Default: <code id="default-origin">…</code>. Saving may ask Chrome for
+    permission to access that server.</p>
+  </main>
+</div>
+<script src="options.js"></script>
+</body>
+</html>
