@@ -31,19 +31,7 @@ session key in `/data`.
 You need Podman (5.0 or newer is recommended; see
 [automatic updates](#automatic-updates)), systemd, and Tailscale.
 
-**1. Log in to the registry.** GHCR packages start private. Create a GitHub
-[personal access token (classic)](https://github.com/settings/tokens) with only
-`read:packages`, then log in with your GitHub username and that token. Keeping
-the login under `~/.config` keeps it across reboots; the unit uses that file for
-startup pulls and automatic updates.
-
-```bash
-podman login --authfile ~/.config/containers/auth.json ghcr.io
-podman pull --authfile ~/.config/containers/auth.json ghcr.io/wiktorjl/wisdom-extractor:latest
-```
-
-Alternatively, make the package public in its GitHub package settings and skip
-the login.
+**1. Log in to GHCR.** Follow [Log in to GHCR](#log-in-to-ghcr) below.
 
 **2. Write the settings file.** It holds your LLM API key and the sign-in
 credentials:
@@ -85,28 +73,140 @@ service. Check it with `systemctl --user status wisdom-extractor` and
 The service refuses to start without both `WISDOM_USERNAME` and
 `WISDOM_PASSWORD`, because the container listens on all of its interfaces.
 
+**4. Expose it on your tailnet.** Follow [Tailscale Serve](#tailscale-serve)
+below.
+
+## Log in to GHCR
+
+CI publishes the image to `ghcr.io/wiktorjl/wisdom-extractor`, and GitHub makes
+new packages private. Each host therefore needs a GitHub login to pull it, in
+addition to any GitLab registry login it already has for other apps. Both logins
+live side by side in the same auth file. Logging in to GHCR adds an entry and
+leaves the `registry.gitlab.com` login alone.
+
+**Create a read-only token.** On GitHub, open **Settings → Developer settings →
+Personal access tokens → Tokens (classic) → Generate new token (classic)**
+([direct link](https://github.com/settings/tokens/new?scopes=read:packages&description=wisdom-extractor%20pull)).
+Select only the `read:packages` scope, choose an expiry, and copy the token.
+Use a classic token: GHCR does not accept fine-grained tokens. Use this token
+only on hosts; CI pushes with its own built-in `GITHUB_TOKEN`.
+
+**Log in on the host.** Use the same auth file the GitLab login uses. The
+Quadlet unit reads `~/.config/containers/auth.json`, which survives reboots,
+unlike Podman's default file under `/run`. These commands keep the token out of
+your shell history:
+
+```bash
+podman login --authfile ~/.config/containers/auth.json --get-login registry.gitlab.com  # existing login, for reference
+read -rsp 'GHCR token: ' GHCR_TOKEN; echo
+printf '%s' "$GHCR_TOKEN" | podman login --authfile ~/.config/containers/auth.json \
+  --username wiktorjl --password-stdin ghcr.io
+unset GHCR_TOKEN
+podman login --authfile ~/.config/containers/auth.json --get-login ghcr.io              # prints wiktorjl
+```
+
+**Check that it pulls:**
+
+```bash
+podman pull --authfile ~/.config/containers/auth.json ghcr.io/wiktorjl/wisdom-extractor:latest
+```
+
+- `manifest unknown` or `not found`: CI has not published `latest` yet. Check
+  that the **Tests** workflow's `publish-image` job succeeded on `master` in the
+  repository's **Actions** tab.
+- `denied` or `unauthorized`: the token lacks `read:packages`, has expired, or
+  belongs to an account without access to the package.
+
+The unit passes this file to both startup pulls (`REGISTRY_AUTH_FILE`) and
+`podman auto-update` (the `io.containers.autoupdate.authfile` label), so
+nothing else needs configuring. When the token expires, automatic updates stop
+with an `unauthorized` error in
+`journalctl --user -u podman-auto-update.service`, while the running version
+keeps serving. Run the login again with a new token to resume updates.
+
+If you would rather not manage tokens, make the package public instead: open
+the package from your GitHub profile's **Packages** tab, then **Package settings
+→ Change visibility → Public**. Hosts then pull without logging in.
+
+For rootful Podman, run the same commands with `sudo` and
+`--authfile /root/.config/containers/auth.json`.
+
 ## Tailscale Serve
+
+Tailscale Serve gives the app an HTTPS address on your tailnet and proxies it
+to `127.0.0.1:4000`. Nothing is exposed on the host's public interfaces.
+
+**Prerequisites (once per tailnet).** In the Tailscale admin console under
+**DNS**, enable **MagicDNS** and **HTTPS Certificates**. Serve uses them for the
+`<machine>.<tailnet>.ts.net` name and its certificate. If they are off, the
+first `tailscale serve` command prints a link to enable them.
+
+**Prerequisites (once per host).** Tailscale must be up (`tailscale status`).
+`tailscale serve` changes need root. To run them without `sudo`, make your user
+the operator:
+
+```bash
+sudo tailscale set --operator="$USER"
+```
+
+**Add the route.**
 
 ```bash
 sudo tailscale serve --bg --https=443 --set-path=/wisdom http://127.0.0.1:4000
 tailscale serve status
 ```
 
-Open `https://<machine>.<tailnet>.ts.net/wisdom/` and sign in. The prefix is a
-**runtime setting**: the unit sets `Environment=WISDOM_BASE_PATH=/wisdom/`. To
-use another path, change that line and the `--set-path` value together, then
-run `systemctl --user daemon-reload && systemctl --user restart
-wisdom-extractor`. Use `/` when the app has its own hostname or port. Prefixes
-are made of letters, digits, `-` and `_`, and cannot start with one of the
-app's own routes (`api`, `healthz`, `login`, `logout`, `types`, `extension`).
-The app works whether or not the proxy strips the prefix, and `/healthz` also
-answers at the root.
+- `--bg` saves the route in Tailscale's configuration, so it survives reboots
+  and Tailscale restarts. Run the command once; don't put it in a startup script.
+- `--set-path=/wisdom` mounts the app under that path. Other routes on the same
+  port stay as they are, so a host that already serves turbo-maps at `/turbo`
+  keeps it. `tailscale serve status` should list both, similar to:
 
-The unit sets `WISDOM_TRUST_PROXY=1` because only Tailscale Serve can reach the
-port. The app then uses the proxy's `X-Forwarded-For` for sign-in rate limits,
-`X-Forwarded-Proto` to mark the session cookie `Secure`, and `X-Forwarded-Host`
-to accept same-origin requests. Do not set it when clients can reach the port
-directly.
+  ```text
+  https://box.tail1234.ts.net (tailnet only)
+  |-- /turbo  proxy http://127.0.0.1:3000
+  |-- /wisdom proxy http://127.0.0.1:4000
+  ```
+
+- The target is the container's published port. Keep the unit's
+  `PublishPort=127.0.0.1:4000:4000` on localhost, so Tailscale Serve is the only
+  way in.
+
+Open `https://<machine>.<tailnet>.ts.net/wisdom/` from any device on the
+tailnet and sign in. Check from the host itself with:
+
+```bash
+curl -sI https://$(tailscale status --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))')/wisdom/ | grep -iE '^(HTTP|location)'
+# expect a 303 redirect to /wisdom/login
+```
+
+**Change or remove the route.**
+
+```bash
+sudo tailscale serve --https=443 --set-path=/wisdom off   # remove only /wisdom
+sudo tailscale serve reset                                # remove every route on this host
+```
+
+The path is set in two places that must match: the `--set-path` value, and
+`Environment=WISDOM_BASE_PATH=/wisdom/` in the unit. To move the app, add the
+new route, then edit the unit and run
+`systemctl --user daemon-reload && systemctl --user restart wisdom-extractor`,
+then remove the old route. Use `/` when the app has its own hostname or port.
+Prefixes are made of letters, digits, `-` and `_`. They cannot start with one of
+the app's own routes (`api`, `healthz`, `login`, `logout`, `types`,
+`extension`). The app works whether or not the proxy strips the prefix, and
+`/healthz` also answers at the root.
+
+**Forwarded headers.** The unit sets `WISDOM_TRUST_PROXY=1` because only
+Tailscale Serve can reach the port. The app then uses the proxy's
+`X-Forwarded-For` for sign-in rate limits, `X-Forwarded-Proto` to mark the
+session cookie `Secure`, and `X-Forwarded-Host` to accept same-origin requests.
+Do not set it when clients can reach the port directly.
+
+**Chrome extension.** Download the extension from the app's own
+**Chrome extension** page at the `ts.net` address. The zip is then set to send
+pages to `https://<machine>.<tailnet>.ts.net/wisdom`, and Chrome must be on a
+device in the tailnet.
 
 Use `tailscale funnel` instead of `serve` only if you want the app on the
 public internet; sign-in still applies.
@@ -135,7 +235,11 @@ icon reports that you need to sign in again.
 
 `AutoUpdate=registry` makes `podman auto-update` compare the running image with
 `ghcr.io/wiktorjl/wisdom-extractor:latest`. When a newer image exists, it pulls
-the image and restarts the service. Enable Podman's timer, which runs daily:
+the image and restarts the service. Podman ships the poller as
+`podman-auto-update.timer`, which starts `podman-auto-update.service`; that
+service runs `podman auto-update` and then `podman image prune -f`. The timer
+is shared by every auto-updated container for your user and is disabled by
+default. Enable it once per host; it runs daily:
 
 ```bash
 systemctl --user enable --now podman-auto-update.timer
@@ -154,7 +258,7 @@ systemctl --user restart podman-auto-update.timer
 - `podman auto-update --dry-run` shows whether an update is pending.
 - `podman auto-update` applies one now.
 - `journalctl --user -u podman-auto-update.service` lists past runs.
-- `podman image prune` removes replaced images.
+- `systemctl --user list-timers podman-auto-update.timer` shows the next check.
 
 With Podman 5.0 or newer, `Notify=healthy` holds each start until `/healthz`
 passes. An image that never becomes healthy fails its restart, and
