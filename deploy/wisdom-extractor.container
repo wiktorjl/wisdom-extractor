@@ -1,0 +1,47 @@
+# Podman Quadlet unit: runs the Wisdom Extractor web UI on port 4000.
+#
+# The image is built and pushed to GHCR by .github/workflows/tests.yml after
+# the tests pass on master (amd64 and arm64).
+#
+# Install (rootless):
+#   # GHCR packages start private; log in with a GitHub token that has
+#   # read:packages. The authfile path survives reboots.
+#   podman login ghcr.io --authfile ~/.config/containers/auth.json
+#   mkdir -p ~/.config/containers/systemd
+#   cp deploy/wisdom-extractor.container ~/.config/containers/systemd/
+#   systemctl --user daemon-reload
+#   systemctl --user start wisdom-extractor
+#   loginctl enable-linger "$USER"   # keep it running after you log out
+#
+# Updates: AutoUpdate=registry below lets podman pull a newer :latest and
+# restart the service. Run it now with `podman auto-update`, or daily with:
+#   systemctl --user enable --now podman-auto-update.timer
+#
+# To run a local build instead: podman build -t localhost/wisdom-extractor:latest .
+# then set Image=localhost/wisdom-extractor:latest and remove AutoUpdate.
+
+[Unit]
+Description=Wisdom Extractor web UI
+Wants=network-online.target
+After=network-online.target
+
+[Container]
+ContainerName=wisdom-extractor
+Image=ghcr.io/wiktorjl/wisdom-extractor:latest
+AutoUpdate=registry
+# API keys: the same .env file the app uses outside the container.
+# %h is your home directory; adjust if the repo lives elsewhere.
+EnvironmentFile=%h/code/wisdom-extractor/.env
+# Summary history survives restarts and rebuilds.
+Volume=wisdom-extractor-data:/data
+# Reachable only from this machine. The server has no login, and anyone who can
+# reach it can spend your API credits. To expose it on all interfaces instead,
+# use PublishPort=4000:4000 and put it behind a firewall or reverse proxy.
+PublishPort=127.0.0.1:4000:4000
+
+[Service]
+Restart=on-failure
+TimeoutStartSec=120
+
+[Install]
+WantedBy=default.target
