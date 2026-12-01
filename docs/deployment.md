@@ -7,7 +7,8 @@ Wisdom Extractor runs as a rootless Podman container managed by systemd
 It listens on `127.0.0.1:4000` only, requires a username and password, and is
 exposed to your tailnet with Tailscale Serve under a path such as `/wisdom`.
 `podman auto-update` pulls each new image that CI publishes and restarts the
-service.
+service. [Deploy on a VPS](#deploy-on-a-vps) walks through a new server step by
+step; the sections after it are reference.
 
 ## Image
 
@@ -26,19 +27,82 @@ tags:
 The container serves on port 4000, runs as UID 1000, and keeps its history and
 session key in `/data`.
 
-## Install on a host
+## Deploy on a VPS
 
-You need Podman (5.0 or newer is recommended; see
-[automatic updates](#automatic-updates)), systemd, and Tailscale.
+These steps take a fresh Linux VPS to a running, auto-updating, signed-in app at
+`https://<machine>.<tailnet>.ts.net/wisdom/`. On a host that already runs
+another app this way (such as turbo-maps), skip what is already done; each step
+says how to check.
 
-**1. Log in to GHCR.** Follow [Log in to GHCR](#log-in-to-ghcr) below.
+Run everything as the **non-root user that will own the service**, in an SSH
+session logged in directly as that user. `systemctl --user` does not work after
+`sudo su` or `su -`; see [Troubleshooting](#troubleshooting). Commands that need
+root use `sudo`.
 
-**2. Write the settings file.** It holds your LLM API key and the sign-in
-credentials:
+### 1. Install Podman and Tailscale
+
+```bash
+podman --version     # 5.0 or newer is best; 4.4 or newer works
+tailscale version
+```
+
+If either is missing, install it. On Debian or Ubuntu:
+
+```bash
+sudo apt update && sudo apt install -y podman uidmap
+curl -fsSL https://tailscale.com/install.sh | sh
+```
+
+Fedora, Debian 13 and Ubuntu 25.04 or newer ship Podman 5. Ubuntu 24.04 ships
+4.9: the app runs and updates on it, but cannot roll back a broken update on its
+own (see [Automatic updates](#automatic-updates)).
+
+### 2. Prepare the user for rootless containers
+
+```bash
+grep "^$USER:" /etc/subuid /etc/subgid    # expect one line from each file
+sudo loginctl enable-linger "$USER"       # start your services at boot, without a login
+loginctl show-user "$USER" --property=Linger   # Linger=yes
+```
+
+If `grep` prints nothing, give the user subordinate IDs, then log out and back
+in:
+
+```bash
+sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 "$USER"
+podman system migrate
+```
+
+### 3. Connect the VPS to your tailnet
+
+```bash
+sudo tailscale up            # open the printed link and approve the machine
+tailscale status             # this machine is listed with a 100.x address
+```
+
+In the [Tailscale admin console](https://login.tailscale.com/admin/dns), under
+**DNS**, turn on **MagicDNS** and **HTTPS Certificates** (once per tailnet).
+No inbound firewall ports are needed: the app is reached only through Tailscale.
+
+### 4. Log in to GHCR
+
+Create a GitHub classic token with only `read:packages`, then log in to `ghcr.io`
+in `~/.config/containers/auth.json`. Full instructions, including how this sits
+next to an existing GitLab registry login, are in
+[Log in to GHCR](#log-in-to-ghcr). Check it before continuing:
+
+```bash
+podman pull --authfile ~/.config/containers/auth.json ghcr.io/wiktorjl/wisdom-extractor:latest
+```
+
+### 5. Write the settings file
+
+It holds your LLM API key and the sign-in credentials:
 
 ```bash
 mkdir -p ~/.config/wisdom-extractor
 install -m 600 /dev/null ~/.config/wisdom-extractor/wisdom.env
+openssl rand -base64 24      # a strong password, if you want one
 ${EDITOR:-nano} ~/.config/wisdom-extractor/wisdom.env
 ```
 
@@ -51,30 +115,83 @@ WISDOM_PASSWORD=a long passphrase
 
 Podman reads this file literally: do not put quotes around values (they would
 become part of the password) and do not use `export`. Any setting from
-[`.env.example`](../.env.example) can go here.
+[`.env.example`](../.env.example) can go here. The service refuses to start
+without both `WISDOM_USERNAME` and `WISDOM_PASSWORD`.
 
-**3. Install and start the unit.**
+### 6. Install and start the service
+
+Put the Quadlet unit in place. It is the only file needed from this repository:
 
 ```bash
 mkdir -p ~/.config/containers/systemd
-cp deploy/wisdom-extractor.container ~/.config/containers/systemd/
-systemctl --user daemon-reload
-systemctl --user start wisdom-extractor.service
-loginctl enable-linger "$USER"     # keep it running when you are logged out
-curl http://127.0.0.1:4000/healthz # {"status": "ok"}
+curl -fsSLo ~/.config/containers/systemd/wisdom-extractor.container \
+  https://raw.githubusercontent.com/wiktorjl/wisdom-extractor/master/deploy/wisdom-extractor.container
 ```
 
-The unit file is all you need from this repository; copy it to the host any way
-you like. Quadlet generates `wisdom-extractor.service` from it and starts it at
-boot through its `[Install]` section. Do not `systemctl enable` the generated
-service. Check it with `systemctl --user status wisdom-extractor` and
-`journalctl --user -u wisdom-extractor`.
+If the repository is private, `curl` fails with a 404. Copy the file from a
+checkout instead, from your own machine:
+`scp deploy/wisdom-extractor.container <user>@<vps>:.config/containers/systemd/`.
 
-The service refuses to start without both `WISDOM_USERNAME` and
-`WISDOM_PASSWORD`, because the container listens on all of its interfaces.
+The unit serves under `/wisdom/`. For another path, edit its
+`WISDOM_BASE_PATH` line now (see [Tailscale Serve](#tailscale-serve)). Then
+start it:
 
-**4. Expose it on your tailnet.** Follow [Tailscale Serve](#tailscale-serve)
-below.
+```bash
+systemctl --user daemon-reload
+systemctl --user cat wisdom-extractor.service >/dev/null && echo "unit generated"
+systemctl --user start wisdom-extractor.service    # the first start pulls the image
+systemctl --user is-active wisdom-extractor         # active
+curl -s http://127.0.0.1:4000/healthz               # {"status": "ok"}
+```
+
+Quadlet generates `wisdom-extractor.service` from the `.container` file and
+starts it at boot through its `[Install]` section. Do not run
+`systemctl --user enable` on it (that fails for generated units, and is not
+needed).
+
+### 7. Publish it with Tailscale Serve
+
+```bash
+sudo tailscale serve --bg --https=443 --set-path=/wisdom http://127.0.0.1:4000
+tailscale serve status
+```
+
+The route survives reboots and leaves other routes (such as `/turbo`) alone.
+Details are in [Tailscale Serve](#tailscale-serve).
+
+### 8. Turn on automatic updates
+
+```bash
+systemctl --user enable --now podman-auto-update.timer
+systemctl --user list-timers podman-auto-update.timer   # next run
+podman auto-update --dry-run                             # lists wisdom-extractor
+```
+
+The timer runs daily. For a 10-minute check, see
+[Automatic updates](#automatic-updates). If the timer is already enabled for
+another app, it now updates this one too.
+
+### 9. Sign in and set up the extension
+
+1. On a device in your tailnet, open `https://<machine>.<tailnet>.ts.net/wisdom/`
+   (the name is in `tailscale serve status`) and sign in.
+2. Open **Chrome extension** in the sidebar, download the zip, unzip it, and
+   load it from `chrome://extensions` with Developer mode on and **Load
+   unpacked**. Remove any older copy first.
+3. Open the extension's **Options**, enter your username and password, and click
+   **Save**. It should report that it connected.
+4. Click the extension's icon on an article. The summary appears in the web
+   app's history.
+
+### 10. Check that it survives a reboot (optional)
+
+```bash
+sudo reboot
+# after reconnecting:
+systemctl --user is-active wisdom-extractor
+curl -s http://127.0.0.1:4000/healthz
+tailscale serve status
+```
 
 ## Log in to GHCR
 
@@ -267,6 +384,42 @@ passes. An image that never becomes healthy fails its restart, and
 roll back on its own. To run a specific build, set
 `Image=ghcr.io/wiktorjl/wisdom-extractor:sha-<7 chars>` and remove the
 `AutoUpdate=registry` line.
+
+## Operations
+
+| Task | Command |
+| --- | --- |
+| Status and recent log lines | `systemctl --user status wisdom-extractor` |
+| Follow the logs | `journalctl --user -u wisdom-extractor -f` |
+| Run the health check now | `podman healthcheck run wisdom-extractor && echo healthy` |
+| Restart | `systemctl --user restart wisdom-extractor` |
+| Update now instead of waiting for the timer | `podman auto-update` |
+| See which image is running | `podman inspect wisdom-extractor --format '{{.ImageName}} {{.Image}}'` |
+
+- **Changed the settings file** (API key, password): run
+  `systemctl --user restart wisdom-extractor`. A new username or password signs
+  everyone out; sign in again in the browser and in the extension's Options.
+- **Changed the unit file** (for example a new version from this repository):
+  copy it into `~/.config/containers/systemd/` again, then run
+  `systemctl --user daemon-reload && systemctl --user restart wisdom-extractor`.
+- **New app version**: nothing to do. Pushing to `master` publishes `latest`,
+  and the timer installs it.
+
+## Troubleshooting
+
+| Symptom | Cause and fix |
+| --- | --- |
+| `Failed to connect to bus` or `$DBUS_SESSION_BUS_ADDRESS ... not defined` from `systemctl --user` | The shell has no user session, usually after `sudo su`/`su -`. Log in over SSH as the user directly, or run `export XDG_RUNTIME_DIR=/run/user/$(id -u)` (linger must be on). |
+| `Unit wisdom-extractor.service not found` after `daemon-reload` | Quadlet did not generate it. Check the file is in `~/.config/containers/systemd/` and ends in `.container`, then run `/usr/libexec/podman/quadlet -dryrun -user` to see the error (the path may be `/usr/lib/podman/quadlet` on some distributions). |
+| Service fails; log says `refusing to serve on 0.0.0.0 without sign-in` | `WISDOM_USERNAME` or `WISDOM_PASSWORD` is missing from the settings file. |
+| Service fails; log mentions `--env-file` or `no such file` | The settings file is not at `~/.config/wisdom-extractor/wisdom.env`. |
+| Service fails; log says `unauthorized`, `denied` or `manifest unknown` | The GHCR login is missing or expired, or CI has not published the image yet. See [Log in to GHCR](#log-in-to-ghcr). |
+| Service fails with `address already in use` | Something else uses port 4000 (`ss -ltnp \| grep :4000`). Change both numbers in `PublishPort=127.0.0.1:4000:4000` to a free port, and use that port in the `tailscale serve` target. |
+| `https://…ts.net/wisdom/` gives 502 | The container is not running or not on port 4000. Check `curl http://127.0.0.1:4000/healthz` on the host. |
+| The page loads without styles, or links lead outside `/wisdom/` | `WISDOM_BASE_PATH` in the unit does not match the `--set-path` value. |
+| The sign-in page keeps coming back | The browser is blocking the cookie, or the username or password changed. Sign in again. The extension also needs a new sign-in in its Options. |
+| The extension says to sign in | Its token expired (30 days) or the password changed. Sign in again in its Options. |
+| No updates arrive | Check `systemctl --user list-timers podman-auto-update.timer` and `journalctl --user -u podman-auto-update.service`. Updates need the container to be running from `ghcr.io/...:latest` with `AutoUpdate=registry`. |
 
 ## Backup
 
