@@ -109,17 +109,26 @@
     display: block; margin-bottom: 7px; font-size: 11.5px; font-weight: 650;
     letter-spacing: .08em; text-transform: uppercase; color: var(--accent-text);
   }
-  input[type="text"] {
+  input[type="text"], input[type="password"] {
     width: 100%; border: 1px solid var(--border); border-radius: 11px;
     background: var(--surface-2); color: var(--ink); padding: 11px 14px;
     outline: 0; transition: border-color .15s ease, box-shadow .15s ease, background-color .15s ease;
   }
-  input[type="text"]:focus {
+  input[type="text"]:focus, input[type="password"]:focus {
     background: var(--surface);
     border-color: var(--accent-border);
     box-shadow: 0 0 0 3.5px var(--ring);
   }
   .hint { margin: 9px 0 0; color: var(--muted); font-size: 13px; }
+  .signin { margin: 24px 0 0; padding: 18px 0 0; border: 0; border-top: 1px solid var(--border); }
+  .signin legend { padding: 0; font-weight: 650; color: var(--ink); }
+  .signin .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
+  .account { margin: 14px 0 0; color: var(--ink-soft); font-size: 13.5px; }
+  .account[hidden] { display: none; }
+  .link-button {
+    border: 0; background: none; padding: 0; margin-left: 6px; cursor: pointer;
+    color: var(--accent-text); font: inherit; text-decoration: underline;
+  }
   .row { display: flex; align-items: center; gap: 10px; margin-top: 20px; flex-wrap: wrap; }
   .primary {
     border: 0; border-radius: 11px; padding: 10px 20px;
@@ -154,6 +163,7 @@
     .card { padding: 20px; border-radius: 16px; }
     .row { align-items: stretch; flex-direction: column; }
     .primary, .ghost { width: 100%; }
+    .signin .grid { grid-template-columns: 1fr; }
   }
 </style>
 </head>
@@ -169,7 +179,7 @@
   </div>
 
   <main class="card">
-    <h2>Server address</h2>
+    <h2>Server</h2>
     <p class="intro">Enter the address you use to open the Wisdom Extractor web app. The extension
     sends the page you are reading to this server.</p>
 
@@ -177,10 +187,30 @@
       <label for="origin">Server URL</label>
       <input id="origin" name="origin" type="text" inputmode="url" autocomplete="url"
              spellcheck="false" placeholder="http://orca:8000" required>
-      <p class="hint">Use just the origin, for example <code>http://orca:8000</code> or
-      <code>http://127.0.0.1:8000</code>.</p>
+      <p class="hint">For example <code>http://orca:8000</code>, or include the path when the app
+      is served under one: <code>https://orca.example.ts.net/wisdom</code>.</p>
+
+      <fieldset class="signin">
+        <legend>Sign in</legend>
+        <p class="hint">Only needed when the server asks for a username and password. The extension
+        keeps a sign-in token, not your password.</p>
+        <div class="grid">
+          <div>
+            <label for="username">Username</label>
+            <input id="username" name="username" type="text" autocomplete="username"
+                   autocapitalize="none" spellcheck="false">
+          </div>
+          <div>
+            <label for="password">Password</label>
+            <input id="password" name="password" type="password" autocomplete="current-password">
+          </div>
+        </div>
+        <p class="account" id="account" hidden>Signed in as <strong id="account-label"></strong>.
+        <button class="link-button" type="button" id="sign-out">Sign out</button></p>
+      </fieldset>
+
       <div class="row">
-        <button class="primary" type="submit">Save server address</button>
+        <button class="primary" type="submit">Save</button>
         <button class="ghost" type="button" id="reset">Use default</button>
       </div>
     </form>

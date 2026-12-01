@@ -11,6 +11,9 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, timezone
+import hashlib
+import hmac
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import html
 from ipaddress import ip_address
@@ -20,10 +23,12 @@ import math
 import os
 from pathlib import Path
 import re
+import secrets
+import sys
 import threading
 import time
 from typing import Any, Sequence
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 from uuid import uuid4
 import zipfile
 
@@ -73,16 +78,206 @@ def _valid_origin(value: str | None) -> str | None:
     return f"{parsed.scheme}://{parsed.netloc}"
 
 
+SERVER_URL_PATH_RE = re.compile(r"^(?:/[A-Za-z0-9_-]+)*/?$")
+
+
+def _valid_server_url(value: str | None) -> str | None:
+    """Normalize a server URL: an http(s) origin plus an optional path prefix.
+
+    ``https://host/wisdom/`` becomes ``https://host/wisdom``; a bare origin is
+    returned as the origin. Queries, fragments, credentials and unusual path
+    characters are rejected.
+    """
+    if not value:
+        return None
+    value = value.strip()
+    if not value or len(value) > 200:
+        return None
+    try:
+        parsed = urlsplit(value)
+    except ValueError:
+        return None
+    if not SERVER_URL_PATH_RE.fullmatch(parsed.path) or parsed.query or parsed.fragment:
+        return None
+    origin = _valid_origin(f"{parsed.scheme}://{parsed.netloc}")
+    if origin is None:
+        return None
+    return origin + parsed.path.rstrip("/")
+
+
+def _url_origin(server_url: str) -> str:
+    parsed = urlsplit(server_url)
+    return f"{parsed.scheme}://{parsed.netloc}"
+
+
+# The first path segment of a prefix must not be one of the app's own routes,
+# so a request is unambiguous whether or not the proxy strips the prefix.
+RESERVED_BASE_SEGMENTS = {"api", "healthz", "login", "logout", "types", "extension"}
+BASE_PATH_RE = re.compile(r"^/(?:[A-Za-z0-9_-]+/)*$")
+
+
+def normalize_base_path(value: str | None) -> str:
+    """Return the URL prefix the app is served under, such as ``/`` or ``/wisdom/``."""
+    text = (value or "").strip() or "/"
+    if not text.startswith("/"):
+        text = "/" + text
+    if not text.endswith("/"):
+        text += "/"
+    if not BASE_PATH_RE.fullmatch(text):
+        raise ValueError(
+            "The base path must look like / or /wisdom/ (letters, digits, - and _ only).")
+    first = text.strip("/").split("/", 1)[0].lower()
+    if first in RESERVED_BASE_SEGMENTS:
+        raise ValueError(f"The base path cannot start with the app's own /{first} route.")
+    return text
+
+
+def _strip_base_path(request_path: str, base_path: str) -> str:
+    """Remove the prefix from a request a proxy forwarded without stripping it."""
+    prefix = base_path.rstrip("/")
+    if not prefix:
+        return request_path
+    path, sep, query = request_path.partition("?")
+    if path == prefix or path.startswith(prefix + "/"):
+        path = path[len(prefix):] or "/"
+    return path + sep + query
+
+
+def _env_flag(name: str) -> bool:
+    return (os.environ.get(name) or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+SESSION_COOKIE = "wisdom_session"
+SESSION_TTL_SECONDS = 30 * 24 * 3600
+LOGIN_WINDOW_SECONDS = 15 * 60
+LOGIN_MAX_FAILURES = 10
+MAX_LOGIN_BODY_BYTES = 16 * 1024
+LOGIN_NEXT_RE = re.compile(r"^[A-Za-z0-9_./?=&%-]{0,300}$")
+
+
+class Auth:
+    """A single username and password, with signed, expiring session tokens.
+
+    Tokens are ``<expiry>.<nonce>.<signature>``. The signing key is derived
+    from a persistent secret and the credentials, so changing the username or
+    password signs every browser and extension out. Nothing is stored per
+    session, so sessions survive restarts and image updates.
+    """
+
+    def __init__(self, username: str, password: str, secret: bytes,
+                 ttl: int = SESSION_TTL_SECONDS) -> None:
+        self.username = username
+        self._username_digest = hashlib.sha256(username.encode("utf-8")).digest()
+        self._password_digest = hashlib.sha256(password.encode("utf-8")).digest()
+        self._key = hmac.new(
+            secret,
+            b"wisdom-session\0" + username.encode("utf-8") + b"\0" + password.encode("utf-8"),
+            hashlib.sha256,
+        ).digest()
+        self.ttl = ttl
+        self._failures: dict[str, list[float]] = {}
+        self._lock = threading.Lock()
+
+    def check(self, username: str, password: str) -> bool:
+        # Compare fixed-length digests so timing reveals neither value's length.
+        user_ok = hmac.compare_digest(
+            hashlib.sha256(username.encode("utf-8")).digest(), self._username_digest)
+        password_ok = hmac.compare_digest(
+            hashlib.sha256(password.encode("utf-8")).digest(), self._password_digest)
+        return user_ok and password_ok
+
+    def _sign(self, body: str) -> str:
+        return hmac.new(self._key, body.encode("ascii"), hashlib.sha256).hexdigest()
+
+    def issue(self, now: float | None = None) -> tuple[str, int]:
+        expires = int((time.time() if now is None else now) + self.ttl)
+        body = f"{expires}.{secrets.token_urlsafe(12)}"
+        return f"{body}.{self._sign(body)}", expires
+
+    def verify(self, token: str | None, now: float | None = None) -> bool:
+        if not token or len(token) > 256 or not token.isascii():
+            return False
+        body, sep, signature = token.rpartition(".")
+        if not sep or not hmac.compare_digest(self._sign(body).encode(), signature.encode()):
+            return False
+        try:
+            expires = int(body.split(".", 1)[0])
+        except ValueError:
+            return False
+        return expires > (time.time() if now is None else now)
+
+    def retry_after(self, client: str, now: float | None = None) -> int:
+        """Seconds until ``client`` may try again, or 0 when it may sign in now."""
+        now = time.time() if now is None else now
+        with self._lock:
+            recent = [t for t in self._failures.get(client, []) if now - t < LOGIN_WINDOW_SECONDS]
+            if recent:
+                self._failures[client] = recent
+            else:
+                self._failures.pop(client, None)
+            if len(recent) < LOGIN_MAX_FAILURES:
+                return 0
+            return max(1, math.ceil(LOGIN_WINDOW_SECONDS - (now - recent[0])))
+
+    def record_failure(self, client: str, now: float | None = None) -> None:
+        with self._lock:
+            self._failures.setdefault(client, []).append(time.time() if now is None else now)
+            if len(self._failures) > 10_000:  # bound memory under a spray of addresses
+                self._failures.pop(next(iter(self._failures)))
+
+    def clear_failures(self, client: str) -> None:
+        with self._lock:
+            self._failures.pop(client, None)
+
+
+def load_session_secret() -> bytes:
+    """The key sessions are signed with: WISDOM_SESSION_SECRET, or a key file
+    kept next to the history so sign-ins survive restarts."""
+    configured = (os.environ.get("WISDOM_SESSION_SECRET") or "").strip()
+    if configured:
+        return configured.encode("utf-8")
+    path = history.history_file().parent / "session.key"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            secret = bytes.fromhex(path.read_text(encoding="ascii").strip())
+            if len(secret) < 32:
+                raise ValueError("the key file is too short")
+            return secret
+        secret = secrets.token_bytes(32)
+        with os.fdopen(fd, "w", encoding="ascii") as handle:
+            handle.write(secret.hex() + "\n")
+        return secret
+    except (OSError, ValueError) as exc:
+        print(f"Warning: cannot use the session key file {path} ({exc}); "
+              "sign-ins will not survive a restart.", file=sys.stderr)
+        return secrets.token_bytes(32)
+
+
+def auth_from_env() -> Auth | None:
+    """Sign-in settings from WISDOM_USERNAME and WISDOM_PASSWORD (both or neither)."""
+    username = (os.environ.get("WISDOM_USERNAME") or "").strip()
+    password = os.environ.get("WISDOM_PASSWORD") or ""
+    if not username and not password:
+        return None
+    if not username or not password:
+        raise ValueError("Set both WISDOM_USERNAME and WISDOM_PASSWORD to require sign-in.")
+    return Auth(username, password, load_session_secret())
+
+
 def extension_archive(origin: str | None = None) -> bytes:
     """Return the unpacked Chrome extension as a downloadable zip.
 
     The served copy is configured for ``origin`` (usually the address the
-    reader used to reach the web UI), so a browser on another machine sends
-    the page back to the same server.
+    reader used to reach the web UI, including any path prefix such as
+    ``https://host/wisdom``), so a browser on another machine sends the page
+    back to the same server.
     """
     if not EXTENSION_DIR.is_dir():
         raise FileNotFoundError("The chrome-extension directory is missing.")
-    configured = _valid_origin(origin) or DEFAULT_SERVER_ORIGIN
+    configured = _valid_server_url(origin) or DEFAULT_SERVER_ORIGIN
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         for path in sorted(EXTENSION_DIR.rglob("*")):
@@ -105,7 +300,7 @@ def extension_archive(origin: str | None = None) -> bytes:
                 archive.writestr(name, source.encode("utf-8"))
             elif relative.as_posix() == "manifest.json":
                 manifest = json.loads(path.read_text(encoding="utf-8"))
-                hosts = [f"{configured}/*"]
+                hosts = [f"{_url_origin(configured)}/*"]
                 for local in (
                     "http://127.0.0.1:8000/*",
                     "http://localhost:8000/*",
@@ -956,6 +1151,16 @@ kbd {
   box-shadow: var(--shadow-sm);
 }
 .subpage-right { display: flex; align-items: center; gap: 10px; }
+.signout-form { display: contents; }
+.signout-form button {
+  font: inherit; background: none; border: 0; cursor: pointer;
+}
+.subpage-nav .signout-form button {
+  padding: 6px 13px; border-radius: 999px;
+  font-size: 13px; font-weight: 550; color: var(--ink-soft); white-space: nowrap;
+}
+.subpage-nav .signout-form button:hover { color: var(--ink); }
+.sidebar-nav .signout-form button.nav-link { width: 100%; text-align: left; }
 
 /* Theme Switcher */
 .theme-picker { position: relative; flex: none; }
@@ -1291,13 +1496,14 @@ THEME_JS = r"""(function () {
 PAGE = r"""<!doctype html>
 <html lang="en">
 <head>
+<base href="__BASE_HREF__">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Wisdom Extractor</title>
 <script>
 (function(){try{var p=localStorage.getItem("wisdom-theme")||"system",v={system:1,paper:1,obsidian:1,midnight:1,forest:1,sandstone:1};if(!v[p])p="system";var t=p==="system"?(matchMedia("(prefers-color-scheme: dark)").matches?"obsidian":"paper"):p;document.documentElement.dataset.themePref=p;document.documentElement.dataset.theme=t;}catch(e){}})();
 </script>
-<link rel="stylesheet" href="/theme.css">
+<link rel="stylesheet" href="theme.css">
 <style>
   .app { display: grid; grid-template-columns: 292px minmax(0, 1fr); min-height: 100vh; }
 
@@ -1766,16 +1972,17 @@ PAGE = r"""<!doctype html>
     <div class="history-list" id="history-list"></div>
 
     <nav class="sidebar-nav" aria-label="Workspace links">
-      <a class="nav-link" href="/types">
+      <a class="nav-link" href="types">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
         <span>Summary types</span>
         <svg class="nav-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
       </a>
-      <a class="nav-link" href="/extension">
+      <a class="nav-link" href="extension">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5"/><path d="M12 8.5h7.8M9 13.7L5.1 7M15 13.7L11.2 20.5"/></svg>
         <span>Chrome extension</span>
         <svg class="nav-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
       </a>
+      __SIDEBAR_SIGNOUT__
     </nav>
 
     <div class="sidebar-foot" id="model-status">
@@ -1815,7 +2022,7 @@ PAGE = r"""<!doctype html>
               <span>Summarize</span>
             </button>
             <button class="ghost" id="clear" type="button">Clear</button>
-            <a class="ext-link" href="/extension">
+            <a class="ext-link" href="extension">
               <span>Summarize pages in Chrome</span>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 5l7 7-7 7"/></svg>
             </a>
@@ -1882,7 +2089,7 @@ PAGE = r"""<!doctype html>
   </main>
 </div>
 
-<script src="/theme.js"></script>
+<script src="theme.js"></script>
 <script>
 (function () {
   "use strict";
@@ -2047,7 +2254,7 @@ PAGE = r"""<!doctype html>
   }
 
   function loadConfig() {
-    fetch("/api/config").then(function (r) {
+    fetch("api/config").then(function (r) {
       if (!r.ok) throw new Error(r.statusText);
       return r.json();
     }).then(function (cfg) {
@@ -2096,7 +2303,7 @@ PAGE = r"""<!doctype html>
     }
     historySignature = "";
     renderHistoryList();
-    fetch("/api/history/" + encodeURIComponent(id) + "/star", {
+    fetch("api/history/" + encodeURIComponent(id) + "/star", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ starred: !!nextStarred })
@@ -2222,7 +2429,7 @@ PAGE = r"""<!doctype html>
   }
 
   function loadHistory(force) {
-    fetch("/api/history").then(function (r) {
+    fetch("api/history").then(function (r) {
       if (!r.ok) throw new Error(r.statusText);
       return r.json();
     }).then(function (data) {
@@ -2384,7 +2591,7 @@ PAGE = r"""<!doctype html>
 
   function openEntry(id) {
     var req = beginRequest();
-    fetch("/api/history/" + encodeURIComponent(id), { signal: req.signal }).then(function (r) {
+    fetch("api/history/" + encodeURIComponent(id), { signal: req.signal }).then(function (r) {
       return r.json().then(function (data) {
         if (req.token !== viewToken) return;
         if (!r.ok) throw new Error(data.error || r.statusText);
@@ -2441,7 +2648,7 @@ PAGE = r"""<!doctype html>
 
   function deleteEntry(id) {
     if (!window.confirm("Delete this summary?")) return;
-    fetch("/api/history/" + encodeURIComponent(id), { method: "DELETE" }).then(function (r) {
+    fetch("api/history/" + encodeURIComponent(id), { method: "DELETE" }).then(function (r) {
       return r.json().then(function (data) {
         if (!r.ok) throw new Error(data.error || r.statusText);
         if (current && current.id === id) newSummary();
@@ -2513,7 +2720,7 @@ PAGE = r"""<!doctype html>
       pollJob(job, req.token);
     };
     var signal = activeController ? activeController.signal : undefined;
-    fetch("/api/jobs/" + encodeURIComponent(job.id), { signal: signal }).then(function (r) {
+    fetch("api/jobs/" + encodeURIComponent(job.id), { signal: signal }).then(function (r) {
       if (r.status === 404) retry = job.reopen || job.restart;
       return r.json().then(function (data) {
         if (token !== viewToken) return;
@@ -2557,18 +2764,18 @@ PAGE = r"""<!doctype html>
     var text = $("text").value;
     showError("");
     if (!text.trim()) { showError("Paste an article first."); return; }
-    startSummaryJob("/api/summarize", { text: text });
+    startSummaryJob("api/summarize", { text: text });
   }
 
   function redoSummary(direction) {
     if ($("result").hidden || !current || !current.redo_options || !current.redo_options[direction]) return;
     var title = direction === "more" ? "Adding detail" : "Condensing the summary";
-    startSummaryJob("/api/history/" + encodeURIComponent(current.id) + "/redo",
+    startSummaryJob("api/history/" + encodeURIComponent(current.id) + "/redo",
       { direction: direction }, current, title);
   }
 
   function retryEntry(id) {
-    startSummaryJob("/api/history/" + encodeURIComponent(id) + "/retry", {});
+    startSummaryJob("api/history/" + encodeURIComponent(id) + "/retry", {});
   }
 
   function startSummaryJob(path, payload, previous, title) {
@@ -2705,13 +2912,14 @@ PAGE = r"""<!doctype html>
 TYPES_TEMPLATE = r"""<!doctype html>
 <html lang="en">
 <head>
+<base href="__BASE_HREF__">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Supported summary types · Wisdom Extractor</title>
 <script>
 (function(){try{var p=localStorage.getItem("wisdom-theme")||"system",v={system:1,paper:1,obsidian:1,midnight:1,forest:1,sandstone:1};if(!v[p])p="system";var t=p==="system"?(matchMedia("(prefers-color-scheme: dark)").matches?"obsidian":"paper"):p;document.documentElement.dataset.themePref=p;document.documentElement.dataset.theme=t;}catch(e){}})();
 </script>
-<link rel="stylesheet" href="/theme.css">
+<link rel="stylesheet" href="theme.css">
 <style>
   a { color: inherit; }
   .page { max-width: 1180px; margin: 0 auto; padding: 38px 24px 76px; }
@@ -2776,7 +2984,7 @@ TYPES_TEMPLATE = r"""<!doctype html>
 <body>
 <header class="subpage-header">
   <div class="subpage-header-inner">
-    <a class="brand" href="/">
+    <a class="brand" href="./">
       <div class="brand-mark" aria-hidden="true">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M12 3l2.6 5.4L20 11l-5.4 2.6L12 19l-2.6-5.4L4 11l5.4-2.6L12 3z"/>
@@ -2785,9 +2993,10 @@ TYPES_TEMPLATE = r"""<!doctype html>
       <div><h1 class="brand-name">Wisdom Extractor</h1><p class="brand-sub">Article summaries</p></div>
     </a>
     <nav class="subpage-nav" aria-label="Primary navigation">
-      <a href="/">Summaries</a>
-      <a href="/types" class="active" aria-current="page">Types</a>
-      <a href="/extension">Extension</a>
+      <a href="./">Summaries</a>
+      <a href="types" class="active" aria-current="page">Types</a>
+      <a href="extension">Extension</a>
+      __NAV_SIGNOUT__
     </nav>
     <div class="subpage-right">
       <div data-theme-picker></div>
@@ -2811,7 +3020,7 @@ TYPES_TEMPLATE = r"""<!doctype html>
     Those details are passed to the summarizer so it can separate the author's voice from reported claims and skip the noise.
   </div>
 </div>
-<script src="/theme.js"></script>
+<script src="theme.js"></script>
 </body>
 </html>
 """
@@ -2858,13 +3067,14 @@ TYPES_PAGE = _types_page()
 EXTENSION_TEMPLATE = r"""<!doctype html>
 <html lang="en">
 <head>
+<base href="__BASE_HREF__">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Chrome extension · Wisdom Extractor</title>
 <script>
 (function(){try{var p=localStorage.getItem("wisdom-theme")||"system",v={system:1,paper:1,obsidian:1,midnight:1,forest:1,sandstone:1};if(!v[p])p="system";var t=p==="system"?(matchMedia("(prefers-color-scheme: dark)").matches?"obsidian":"paper"):p;document.documentElement.dataset.themePref=p;document.documentElement.dataset.theme=t;}catch(e){}})();
 </script>
-<link rel="stylesheet" href="/theme.css">
+<link rel="stylesheet" href="theme.css">
 <style>
   a { color: var(--accent-text); }
   .page { max-width: 1020px; margin: 0 auto; padding: 38px 24px 76px; }
@@ -2934,7 +3144,7 @@ EXTENSION_TEMPLATE = r"""<!doctype html>
 <body>
 <header class="subpage-header">
   <div class="subpage-header-inner">
-    <a class="brand" href="/">
+    <a class="brand" href="./">
       <div class="brand-mark" aria-hidden="true">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M12 3l2.6 5.4L20 11l-5.4 2.6L12 19l-2.6-5.4L4 11l5.4-2.6L12 3z"/>
@@ -2943,9 +3153,10 @@ EXTENSION_TEMPLATE = r"""<!doctype html>
       <div><h1 class="brand-name">Wisdom Extractor</h1><p class="brand-sub">Chrome extension</p></div>
     </a>
     <nav class="subpage-nav" aria-label="Primary navigation">
-      <a href="/">Summaries</a>
-      <a href="/types">Types</a>
-      <a href="/extension" class="active" aria-current="page">Extension</a>
+      <a href="./">Summaries</a>
+      <a href="types">Types</a>
+      <a href="extension" class="active" aria-current="page">Extension</a>
+      __NAV_SIGNOUT__
     </nav>
     <div class="subpage-right">
       <div data-theme-picker></div>
@@ -2960,7 +3171,7 @@ EXTENSION_TEMPLATE = r"""<!doctype html>
     <p>Click the toolbar icon on any article. The extension reads the active page, sends its text to your
     Wisdom Extractor server, and confirms the send with a small toast. You stay on the page — nothing redirects.
     On a YouTube video it sends the transcript, read in your browser, so the server never has to reach YouTube.</p>
-    <a class="primary download" id="download" href="/extension/download" download>
+    <a class="primary download" id="download" href="extension/download" download>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
       <span>Download extension</span>
       <small>.zip</small>
@@ -2978,9 +3189,10 @@ EXTENSION_TEMPLATE = r"""<!doctype html>
         <li><strong>Open Chrome's extension page</strong> at <code>chrome://extensions</code>.</li>
         <li><strong>Turn on Developer mode</strong> in the top-right corner.</li>
         <li><strong>Click Load unpacked</strong> and choose the <code>wisdom-extractor-chrome</code> folder.</li>
-        <li><strong>Set the server address if needed</strong> open <code>chrome://extensions</code>, click
-        <strong>Details</strong> on Wisdom Extractor, then <strong>Extension options</strong>. Enter the address
-        you use for the web UI, for example <code>http://orca:8000</code>.</li>
+        <li><strong>Open the extension's options</strong>: on <code>chrome://extensions</code>, click
+        <strong>Details</strong> on Wisdom Extractor, then <strong>Extension options</strong>. Check the server
+        address (the one you use for the web UI, for example <code>https://orca.example.ts.net/wisdom</code>)
+        and, if the server asks you to sign in, enter your username and password there.</li>
         <li><strong>Open an article</strong> and click the Wisdom Extractor icon. A toast confirms that the page
         was sent; the summary appears in the History sidebar when it is ready.</li>
       </ol>
@@ -2995,8 +3207,9 @@ EXTENSION_TEMPLATE = r"""<!doctype html>
         <li>Shows the request as <strong>Processing</strong> in the web UI's history, then saves the finished summary there.</li>
       </ul>
       <div class="note">The web server must be running with an API key configured. On the server, start it with
-      <code>python3 web_ui.py</code> (add <code>--host 0.0.0.0</code> for network access), then open
-      <a href="/">the summaries page</a>.</div>
+      <code>python3 web_ui.py</code> (add <code>--host 0.0.0.0</code> and a username and password for network
+      access), then open
+      <a href="./">the summaries page</a>.</div>
     </aside>
   </div>
 
@@ -3004,20 +3217,23 @@ EXTENSION_TEMPLATE = r"""<!doctype html>
   The zip served here is configured for the address you used to open this page; the source folder
   defaults to <code>http://127.0.0.1:8000</code>. To change the server address later, open
   <code>chrome://extensions</code>, click <strong>Details</strong> on Wisdom Extractor, then
-  <strong>Extension options</strong> and enter the address (for example <code>http://orca:8000</code>).
+  <strong>Extension options</strong> and enter the address (for example <code>http://orca:8000</code>, or
+  <code>https://orca.example.ts.net/wisdom</code> when the app is served under a path).
   You can also edit <code>SERVER_ORIGIN</code> in <code>background.js</code> and the matching
   <code>host_permissions</code> in <code>manifest.json</code>, then reload the extension.</p>
 </div>
-<script src="/theme.js"></script>
+<script src="theme.js"></script>
 <script>
 (function () {
   var requested = new URLSearchParams(window.location.search).get("origin");
   if (requested) return;
-  var origin = window.location.origin;
+  // The server URL is the page's base (origin plus any path prefix, such as
+  // https://host/wisdom), without the trailing slash.
+  var origin = new URL(".", document.baseURI).href.replace(/\/$/, "");
   var link = document.getElementById("download");
   var label = document.getElementById("server-origin");
   var detail = document.getElementById("server-origin-detail");
-  if (link) link.href = "/extension/download?origin=" + encodeURIComponent(origin);
+  if (link) link.href = "extension/download?origin=" + encodeURIComponent(origin);
   if (label) label.textContent = origin;
   if (detail) detail.textContent = origin;
 })();
@@ -3025,6 +3241,92 @@ EXTENSION_TEMPLATE = r"""<!doctype html>
 </body>
 </html>
 """
+
+
+SIDEBAR_SIGNOUT = """<form class="signout-form" method="post" action="logout">
+        <button class="nav-link" type="submit">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4M16 17l5-5-5-5M21 12H9"/></svg>
+          <span>Sign out</span>
+        </button>
+      </form>"""
+NAV_SIGNOUT = """<form class="signout-form" method="post" action="logout"><button type="submit">Sign out</button></form>"""
+
+LOGIN_TEMPLATE = r"""<!doctype html>
+<html lang="en">
+<head>
+<base href="__BASE_HREF__">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in · Wisdom Extractor</title>
+<script>
+(function(){try{var p=localStorage.getItem("wisdom-theme")||"system",v={system:1,paper:1,obsidian:1,midnight:1,forest:1,sandstone:1};if(!v[p])p="system";var t=p==="system"?(matchMedia("(prefers-color-scheme: dark)").matches?"obsidian":"paper"):p;document.documentElement.dataset.themePref=p;document.documentElement.dataset.theme=t;}catch(e){}})();
+</script>
+<link rel="stylesheet" href="theme.css">
+<style>
+  .login-page { min-height: 100vh; display: grid; place-items: center; padding: 24px; }
+  .login-card {
+    width: min(380px, 100%);
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 20px; padding: 30px 28px;
+    box-shadow: var(--shadow), inset 0 1px 0 var(--surface-highlight);
+  }
+  .login-brand { display: flex; align-items: center; gap: 12px; margin-bottom: 24px; }
+  .login-brand h1 { margin: 0; font-size: 19px; letter-spacing: -.02em; color: var(--ink); }
+  .login-brand p { margin: 2px 0 0; font-size: 13px; color: var(--muted); }
+  .login-card label { display: block; margin: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--ink-soft); }
+  .login-card input {
+    width: 100%; box-sizing: border-box; margin: 0 0 16px; padding: 10px 12px;
+    font: inherit; font-size: 14.5px; color: var(--ink);
+    background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px;
+  }
+  .login-card input:focus { outline: none; border-color: var(--accent-border); box-shadow: 0 0 0 3px var(--ring); }
+  .login-card .primary { width: 100%; justify-content: center; margin-top: 4px; }
+  .login-error {
+    margin: 0 0 18px; padding: 10px 12px; border-radius: 10px; font-size: 13.5px;
+    background: var(--err-bg); border: 1px solid var(--err-border); color: var(--err-text);
+  }
+</style>
+</head>
+<body>
+<main class="login-page">
+  <form class="login-card" method="post" action="login">
+    <div class="login-brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3l2.6 5.4L20 11l-5.4 2.6L12 19l-2.6-5.4L4 11l5.4-2.6L12 3z"/>
+        </svg>
+      </div>
+      <div><h1>Wisdom Extractor</h1><p>Sign in to continue</p></div>
+    </div>
+    __ERROR__
+    <input type="hidden" name="next" value="__NEXT__">
+    <label for="username">Username</label>
+    <input id="username" name="username" type="text" autocomplete="username" autocapitalize="none"
+           spellcheck="false" required autofocus>
+    <label for="password">Password</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required>
+    <button class="primary" type="submit">Sign in</button>
+  </form>
+</main>
+</body>
+</html>
+"""
+
+
+def login_page(next_path: str = "", error: str = "") -> str:
+    return (LOGIN_TEMPLATE
+            .replace("__NEXT__", html.escape(next_path, quote=True))
+            .replace("__ERROR__",
+                     f'<p class="login-error" role="alert">{html.escape(error)}</p>' if error else ""))
+
+
+def _safe_next(value: str | None) -> str:
+    """A path inside the app to return to after sign-in, relative to the base path."""
+    value = (value or "").strip()
+    if (not LOGIN_NEXT_RE.fullmatch(value) or value.startswith("/") or "//" in value
+            or ".." in value or value.startswith("login") or value.startswith("logout")):
+        return ""
+    return value
 
 
 def extension_page(origin: str) -> str:
@@ -3069,6 +3371,173 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "WisdomExtractorUI"
     client_factory = staticmethod(summarize_article.client_from_env)
     summarizer_status = staticmethod(summarize_article.summarizer_status)
+    # Set by main() (or a test) on a subclass.
+    base_path = "/"
+    auth: Auth | None = None
+    trust_proxy = False
+
+    def parse_request(self) -> bool:
+        if not super().parse_request():
+            return False
+        # Accept the public path (/wisdom/api/...) and a proxy-stripped one (/api/...).
+        self.path = _strip_base_path(self.path, self.base_path)
+        return True
+
+    # -- rendering ---------------------------------------------------------
+
+    def _render(self, page: str) -> bytes:
+        signed_in = self.auth is not None
+        return (page
+                .replace("__BASE_HREF__", html.escape(self.base_path, quote=True))
+                .replace("__SIDEBAR_SIGNOUT__", SIDEBAR_SIGNOUT if signed_in else "")
+                .replace("__NAV_SIGNOUT__", NAV_SIGNOUT if signed_in else "")
+                .encode("utf-8"))
+
+    def _html(self, status: int, page: str, headers: dict[str, str] | None = None) -> None:
+        self._send(status, self._render(page), "text/html; charset=utf-8", headers)
+
+    def _redirect(self, target: str, headers: dict[str, str] | None = None) -> None:
+        """303 to ``target``, a path relative to the base path."""
+        self._send(303, b"", "text/plain; charset=utf-8",
+                   {**(headers or {}), "Location": self.base_path + target})
+
+    # -- authentication ----------------------------------------------------
+
+    def _client_address(self) -> str:
+        if self.trust_proxy:
+            # The proxy appends the address it saw; earlier entries are client-supplied.
+            forwarded = self.headers.get("X-Forwarded-For", "").split(",")[-1].strip()
+            if forwarded:
+                return forwarded
+        return self.client_address[0]
+
+    def _is_https(self) -> bool:
+        if not self.trust_proxy:
+            return False
+        proto = self.headers.get("X-Forwarded-Proto", "").split(",", 1)[0].strip().lower()
+        return proto == "https"
+
+    def _session_cookie(self, token: str, max_age: int) -> str:
+        path = self.base_path.rstrip("/") or "/"
+        cookie = (f"{SESSION_COOKIE}={token}; Path={path}; Max-Age={max_age}; "
+                  "HttpOnly; SameSite=Lax")
+        return cookie + "; Secure" if self._is_https() else cookie
+
+    def _cookie_token(self) -> str | None:
+        raw = self.headers.get("Cookie")
+        if not raw:
+            return None
+        try:
+            jar = SimpleCookie(raw)
+        except CookieError:
+            return None
+        morsel = jar.get(SESSION_COOKIE)
+        return morsel.value if morsel else None
+
+    def _authenticated(self) -> bool:
+        if self.auth is None:
+            return True
+        header = self.headers.get("Authorization", "")
+        if header[:7].lower() == "bearer " and self.auth.verify(header[7:].strip()):
+            return True
+        return self.auth.verify(self._cookie_token())
+
+    def _require_auth(self, path: str) -> bool:
+        """True when the request may proceed; otherwise answers it and returns False."""
+        if self._authenticated():
+            return True
+        if self.command == "GET" and not path.startswith("/api/"):
+            query = urlsplit(self.path).query
+            target = _safe_next(path.lstrip("/") + ("?" + query if query else ""))
+            self._redirect("login" + ("?next=" + quote(target, safe="") if target else ""))
+        else:
+            self._json(401, {"error": "Sign in to Wisdom Extractor first.", "sign_in_required": True})
+        return False
+
+    def _read_login_form(self) -> dict[str, str]:
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            length = -1
+        if length < 0 or length > MAX_LOGIN_BODY_BYTES:
+            raise ValueError("Invalid sign-in request.")
+        fields = parse_qs(self.rfile.read(length).decode("utf-8"), keep_blank_values=True)
+        return {key: values[0] for key, values in fields.items() if values}
+
+    def _attempt_login(self, username: Any, password: Any) -> tuple[int, str]:
+        """(status, error message); status 200 means the credentials are right."""
+        assert self.auth is not None
+        client = self._client_address()
+        wait = self.auth.retry_after(client)
+        if wait:
+            minutes = max(1, math.ceil(wait / 60))
+            return 429, f"Too many failed sign-ins. Try again in {minutes} minute{'s' if minutes > 1 else ''}."
+        if (not isinstance(username, str) or not isinstance(password, str)
+                or not self.auth.check(username, password)):
+            self.auth.record_failure(client)
+            return 401, "Wrong username or password."
+        self.auth.clear_failures(client)
+        return 200, ""
+
+    def _handle_login_form(self) -> None:
+        if self.auth is None:
+            self._redirect("")
+            return
+        try:
+            self._check_origin(allow_extension=False, require_json=False)
+            if self.headers.get_content_type() != "application/x-www-form-urlencoded":
+                raise ValueError("Invalid sign-in request.")
+            form = self._read_login_form()
+        except PermissionError as exc:
+            self._json(403, {"error": str(exc)})
+            return
+        except (ValueError, UnicodeError):
+            self._html(400, login_page(error="Invalid sign-in request."))
+            return
+        next_path = _safe_next(form.get("next"))
+        status, error = self._attempt_login(form.get("username"), form.get("password"))
+        if status != 200:
+            self._html(status, login_page(next_path, error))
+            return
+        token, _expires = self.auth.issue()
+        self._redirect(next_path, {"Set-Cookie": self._session_cookie(token, self.auth.ttl)})
+
+    def _handle_api_login(self) -> None:
+        """Sign-in for the Chrome extension: returns a bearer token."""
+        if self.auth is None:
+            self._json(200, {"token": None, "sign_in_required": False})
+            return
+        try:
+            self._check_origin(allow_extension=True, require_json=True)
+            payload = self._read_payload()
+            if not isinstance(payload, dict):
+                raise ValueError("Request body must be a JSON object.")
+        except PermissionError as exc:
+            self._json(403, {"error": str(exc)})
+            return
+        except (OverflowError, ValueError, UnicodeError):
+            self._json(400, {"error": "Request body must be valid UTF-8 JSON."})
+            return
+        status, error = self._attempt_login(payload.get("username"), payload.get("password"))
+        if status != 200:
+            self._json(status, {"error": error})
+            return
+        token, expires = self.auth.issue()
+        self._json(200, {
+            "token": token,
+            "expires_at": datetime.fromtimestamp(expires, timezone.utc).isoformat(timespec="seconds"),
+        })
+
+    def _handle_logout(self) -> None:
+        try:
+            self._check_origin(allow_extension=False, require_json=False)
+        except PermissionError as exc:
+            self._json(403, {"error": str(exc)})
+            return
+        if self.auth is None:
+            self._redirect("")
+            return
+        self._redirect("login", {"Set-Cookie": self._session_cookie("", 0)})
 
     def _send(self, status: int, body: bytes, content_type: str,
               headers: dict[str, str] | None = None) -> None:
@@ -3078,6 +3547,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
         for name, value in headers.items():
             self.send_header(name, value)
         self.end_headers()
@@ -3102,7 +3572,12 @@ class Handler(BaseHTTPRequestHandler):
         if not host or hostname is None:
             raise PermissionError("Request must include a valid Host header.")
         if origin is not None:
-            same_origin = origin in {"http://" + host, "https://" + host}
+            hosts = {host}
+            if self.trust_proxy:
+                forwarded = self.headers.get("X-Forwarded-Host", "").split(",", 1)[0].strip()
+                if forwarded:
+                    hosts.add(forwarded)
+            same_origin = origin in {scheme + h for h in hosts for scheme in ("http://", "https://")}
             ext_origin = allow_extension and bool(CHROME_EXTENSION_ORIGIN_RE.fullmatch(origin))
             if not (same_origin or ext_origin):
                 raise PermissionError("Cross-origin requests from this origin are not allowed.")
@@ -3114,11 +3589,15 @@ class Handler(BaseHTTPRequestHandler):
         return host, origin
 
     def _request_origin(self) -> str:
-        """The address the reader used, so the downloaded extension can match it."""
+        """The server URL the reader used (origin plus base path), so the
+        downloaded extension can match it."""
         query = parse_qs(urlsplit(self.path).query)
-        requested = _valid_origin((query.get("origin") or [None])[0])
+        requested = _valid_server_url((query.get("origin") or [None])[0])
         if requested:
             return requested
+        return self._host_origin() + self.base_path.rstrip("/")
+
+    def _host_origin(self) -> str:
 
         forwarded_host = self.headers.get("X-Forwarded-Host", "").split(",", 1)[0].strip()
         host = forwarded_host or self.headers.get("Host", "").strip()
@@ -3144,19 +3623,33 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:  # noqa: N802 (http.server naming)
         path = self.path.split("?", 1)[0]
-        if path in ("/", "/index.html"):
-            self._send(200, PAGE.encode("utf-8"), "text/html; charset=utf-8")
-        elif path == "/theme.css":
+        # Public routes: the health check, the sign-in page, and its stylesheet.
+        if path == "/healthz":
+            self._json(200, {"status": "ok"})
+            return
+        if path == "/theme.css":
             self._send(200, THEME_CSS.encode("utf-8"), "text/css; charset=utf-8")
-        elif path == "/theme.js":
+            return
+        if path == "/theme.js":
             self._send(200, THEME_JS.encode("utf-8"), "application/javascript; charset=utf-8")
+            return
+        if path == "/login":
+            next_path = _safe_next((parse_qs(urlsplit(self.path).query).get("next") or [""])[0])
+            if self._authenticated():
+                self._redirect(next_path)
+            else:
+                self._html(200, login_page(next_path))
+            return
+        if not self._require_auth(path):
+            return
+        if path in ("/", "/index.html"):
+            self._html(200, PAGE)
         elif path == "/api/config":
             self._json(200, self._config())
         elif path == "/types":
-            self._send(200, TYPES_PAGE.encode("utf-8"), "text/html; charset=utf-8")
+            self._html(200, TYPES_PAGE)
         elif path == "/extension":
-            page = extension_page(self._request_origin())
-            self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
+            self._html(200, extension_page(self._request_origin()))
         elif path == "/extension/download":
             try:
                 archive = extension_archive(self._request_origin())
@@ -3202,7 +3695,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Origin", origin)
         self.send_header("Vary", "Origin")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
         self.send_header("Access-Control-Max-Age", "600")
         if self.headers.get("Access-Control-Request-Private-Network") == "true":
             self.send_header("Access-Control-Allow-Private-Network", "true")
@@ -3210,6 +3703,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_DELETE(self) -> None:  # noqa: N802
         path = self.path.split("?", 1)[0]
+        if not self._require_auth(path):
+            return
         entry_id = _path_item_id(path, "/api/history/")
         if entry_id is not None:
             try:
@@ -3266,6 +3761,17 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802
         path = self.path.split("?", 1)[0]
+        if path == "/login":
+            self._handle_login_form()
+            return
+        if path == "/api/login":
+            self._handle_api_login()
+            return
+        if path == "/logout":
+            self._handle_logout()
+            return
+        if not self._require_auth(path):
+            return
         star_id = _path_history_action_id(path, "star")
         redo_id = _path_history_action_id(path, "redo")
         retry_id = _path_history_action_id(path, "retry")
@@ -3347,12 +3853,33 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", default="127.0.0.1", help="Interface to bind (default: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=8000, help="Port to listen on (default: 8000)")
+    parser.add_argument("--base-path", default=None,
+                        help="URL path the app is served under, such as /wisdom/ "
+                             "(default: WISDOM_BASE_PATH or /)")
+    parser.add_argument("--no-auth", action="store_true",
+                        help="Serve on a non-localhost address without a username and password")
     args = parser.parse_args(argv)
     try:
-        server = ThreadingHTTPServer((args.host, args.port), Handler)
+        base_path = normalize_base_path(
+            args.base_path if args.base_path is not None else os.environ.get("WISDOM_BASE_PATH"))
+        auth = auth_from_env()
+    except ValueError as exc:
+        parser.exit(2, f"{parser.prog}: error: {exc}\n")
+    if auth is None and not args.no_auth and not _is_loopback_address(args.host):
+        parser.exit(2, (
+            f"{parser.prog}: error: refusing to serve on {args.host} without sign-in. "
+            "Set WISDOM_USERNAME and WISDOM_PASSWORD, or pass --no-auth.\n"))
+    handler = type("ConfiguredHandler", (Handler,), {
+        "base_path": base_path,
+        "auth": auth,
+        "trust_proxy": _env_flag("WISDOM_TRUST_PROXY"),
+    })
+    try:
+        server = ThreadingHTTPServer((args.host, args.port), handler)
     except OSError as exc:
         parser.exit(2, f"{parser.prog}: error: {exc}\n")
-    print(f"Serving on http://{args.host}:{server.server_port}/ (Ctrl+C to stop)")
+    print(f"Serving on http://{args.host}:{server.server_port}{base_path} (Ctrl+C to stop)")
+    print(f"Sign-in required as {auth.username}." if auth else "Sign-in is off.")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

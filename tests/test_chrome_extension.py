@@ -9,6 +9,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 EXTENSION = ROOT / "chrome-extension"
 HARNESS = Path(__file__).resolve().parent / "youtube_page_harness.js"
+AUTH_HARNESS = Path(__file__).resolve().parent / "extension_auth_harness.js"
 NODE = shutil.which("node")
 
 sys.path.insert(0, str(ROOT))
@@ -43,6 +44,15 @@ class ChromeExtensionTests(unittest.TestCase):
         self.assertIn("chrome.storage.local.set", script)
         self.assertIn("chrome.storage.local.get", background)
         self.assertIn("chrome.permissions.contains", background)
+
+    def test_options_page_signs_in_without_storing_the_password(self):
+        html = (EXTENSION / "options.html").read_text(encoding="utf-8")
+        script = (EXTENSION / "options.js").read_text(encoding="utf-8")
+        self.assertIn('id="username"', html)
+        self.assertIn('type="password"', html)
+        self.assertIn('id="sign-out"', html)
+        self.assertIn("/api/login", script)
+        self.assertNotRegex(script, r"storage\.local\.set\(\{[^}]*password", )
 
     def test_action_and_extension_icons_exist(self):
         manifest = json.loads((EXTENSION / "manifest.json").read_text(encoding="utf-8"))
@@ -81,6 +91,44 @@ class ChromeExtensionTests(unittest.TestCase):
         manifest = json.loads((EXTENSION / "manifest.json").read_text(encoding="utf-8"))
         self.assertLessEqual(len(manifest["description"]), 132)
         self.assertFalse(any("youtube" in host for host in manifest["host_permissions"]))
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class ExtensionServerAuthTests(unittest.TestCase):
+    """Run postSummary() with stubbed chrome.* and fetch."""
+
+    @classmethod
+    def setUpClass(cls):
+        completed = subprocess.run(
+            [NODE, str(AUTH_HARNESS), str(EXTENSION / "background.js")],
+            capture_output=True, text=True, timeout=30, check=True,
+        )
+        cls.data = json.loads(completed.stdout)
+
+    def test_harness_ran(self):
+        self.assertNotIn("thrown", self.data, self.data.get("thrown"))
+
+    def test_sends_to_the_path_prefix_with_the_servers_token(self):
+        result = self.data["prefixedWithToken"]
+        self.assertIsNone(result["error"])
+        self.assertEqual(result["fetch"][0]["url"], "https://box.tail.ts.net/wisdom/api/summarize")
+        self.assertEqual(result["fetch"][0]["headers"]["Authorization"], "Bearer tok")
+        # Chrome host permissions are per origin, not per path.
+        self.assertEqual(result["permissions"], ["https://box.tail.ts.net/*"])
+
+    def test_never_sends_a_token_to_another_server(self):
+        headers = self.data["tokenForOtherServer"]["fetch"][0]["headers"]
+        self.assertNotIn("Authorization", headers)
+
+    def test_unauthorized_points_to_the_options_page(self):
+        self.assertIn("Options page", self.data["unauthorized"]["error"])
+        self.assertIn("sign in", self.data["unauthorized"]["error"])
+
+    def test_normalizes_server_urls(self):
+        self.assertEqual(self.data["normalized"], [
+            "http://orca:8000", "https://box.ts.net/wisdom", "https://box.ts.net/a/b",
+            "", "", "", "",
+        ])
 
 
 @unittest.skipUnless(NODE, "node is not installed")

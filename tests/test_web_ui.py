@@ -284,7 +284,11 @@ class ServerTests(unittest.TestCase):
             page = response.read().decode("utf-8")
             self.assertIn("<textarea", page)
             self.assertIn("History", page)
-            self.assertIn('href="/extension"', page)
+            self.assertIn('<base href="/">', page)
+            self.assertIn('href="extension"', page)
+            # Sign-in is off by default, so there is nothing to sign out of.
+            self.assertNotIn("Sign out", page)
+            self.assertNotIn("__SIDEBAR_SIGNOUT__", page)
 
     def test_types_page(self):
         with urllib.request.urlopen(self.base + "/types") as response:
@@ -315,8 +319,10 @@ class ServerTests(unittest.TestCase):
                 with urllib.request.urlopen(self.base + route) as response:
                     self.assertEqual(response.status, 200)
                     page = response.read().decode("utf-8")
-                self.assertIn('href="/theme.css"', page)
-                self.assertIn('src="/theme.js"', page)
+                self.assertIn('<base href="/">', page)
+                self.assertIn('href="theme.css"', page)
+                self.assertIn('src="theme.js"', page)
+                self.assertNotIn("__NAV_SIGNOUT__", page)
                 self.assertIn("data-theme-picker", page)
 
     def test_extension_page_and_download(self):
@@ -326,7 +332,7 @@ class ServerTests(unittest.TestCase):
             page = response.read().decode("utf-8")
         self.assertIn("Load unpacked", page)
         self.assertIn("chrome://extensions", page)
-        self.assertIn("/extension/download", page)
+        self.assertIn('href="extension/download"', page)
         self.assertIn("wisdom-extractor-chrome.zip", page)
         self.assertIn(self.base, page)
         self.assertNotIn("__ARCHIVE_NAME__", page)

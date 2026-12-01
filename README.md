@@ -28,8 +28,17 @@ Start the local server (it binds to `127.0.0.1` by default):
 ```bash
 python3 web_ui.py            # then open http://127.0.0.1:8000/
 python3 web_ui.py --port 9000
-python3 web_ui.py --host 0.0.0.0   # expose on your network
+# expose on your network: a username and password are required
+WISDOM_USERNAME=me WISDOM_PASSWORD='long passphrase' python3 web_ui.py --host 0.0.0.0
+python3 web_ui.py --base-path /wisdom/   # serve under a path, e.g. behind a proxy
 ```
+
+With `WISDOM_USERNAME` and `WISDOM_PASSWORD` set (in the shell or `.env`),
+every page and API call requires signing in; the server refuses a non-localhost
+`--host` without them unless you pass `--no-auth`. `WISDOM_BASE_PATH` (or
+`--base-path`) serves the app under a prefix such as `/wisdom/`, whether or not
+the proxy strips it. To run it as a container that updates itself and is
+exposed with Tailscale Serve, see [docs/deployment.md](docs/deployment.md).
 
 Paste an article and press **Summarize**. The classifier first identifies the
 article type and picks the matching technique, then the summary appears section
@@ -60,7 +69,9 @@ Clicking the toolbar icon on a page sends its text to the web UI's
 where it is. The History sidebar shows the request as **Processing** as soon as
 the server accepts it, then refreshes automatically when the summary finishes.
 The extension uses `activeTab` page access only and reads the page only when
-clicked.
+clicked. When the server requires sign-in, enter the username and password in
+the extension's Options page; it stores only a sign-in token. The server address
+may include the app's path, for example `https://host.example.ts.net/wisdom`.
 
 ### YouTube videos
 

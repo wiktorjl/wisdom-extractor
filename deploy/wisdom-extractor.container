@@ -1,24 +1,8 @@
-# Podman Quadlet unit: runs the Wisdom Extractor web UI on port 4000.
+# Podman Quadlet unit for Wisdom Extractor. Setup, Tailscale Serve, automatic
+# updates and removal are described in docs/deployment.md.
 #
-# The image is built and pushed to GHCR by .github/workflows/tests.yml after
-# the tests pass on master (amd64 and arm64).
-#
-# Install (rootless):
-#   # GHCR packages start private; log in with a GitHub token that has
-#   # read:packages. The authfile path survives reboots.
-#   podman login ghcr.io --authfile ~/.config/containers/auth.json
-#   mkdir -p ~/.config/containers/systemd
-#   cp deploy/wisdom-extractor.container ~/.config/containers/systemd/
-#   systemctl --user daemon-reload
-#   systemctl --user start wisdom-extractor
-#   loginctl enable-linger "$USER"   # keep it running after you log out
-#
-# Updates: AutoUpdate=registry below lets podman pull a newer :latest and
-# restart the service. Run it now with `podman auto-update`, or daily with:
-#   systemctl --user enable --now podman-auto-update.timer
-#
-# To run a local build instead: podman build -t localhost/wisdom-extractor:latest .
-# then set Image=localhost/wisdom-extractor:latest and remove AutoUpdate.
+# Serves http://127.0.0.1:4000/wisdom/ on this host only; expose it with
+#   sudo tailscale serve --bg --https=443 --set-path=/wisdom http://127.0.0.1:4000
 
 [Unit]
 Description=Wisdom Extractor web UI
@@ -26,22 +10,38 @@ Wants=network-online.target
 After=network-online.target
 
 [Container]
-ContainerName=wisdom-extractor
 Image=ghcr.io/wiktorjl/wisdom-extractor:latest
 AutoUpdate=registry
-# API keys: the same .env file the app uses outside the container.
-# %h is your home directory; adjust if the repo lives elsewhere.
-EnvironmentFile=%h/code/wisdom-extractor/.env
-# Summary history survives restarts and rebuilds.
-Volume=wisdom-extractor-data:/data
-# Reachable only from this machine. The server has no login, and anyone who can
-# reach it can spend your API credits. To expose it on all interfaces instead,
-# use PublishPort=4000:4000 and put it behind a firewall or reverse proxy.
+Label=io.containers.autoupdate.authfile=%h/.config/containers/auth.json
+ContainerName=wisdom-extractor
 PublishPort=127.0.0.1:4000:4000
+# History and the session signing key.
+Volume=wisdom-extractor-data:/data
+# API keys plus WISDOM_USERNAME and WISDOM_PASSWORD; see docs/deployment.md.
+EnvironmentFile=%h/.config/wisdom-extractor/wisdom.env
+# The path Tailscale Serve mounts the app at. Use / for a dedicated hostname or port.
+Environment=WISDOM_BASE_PATH=/wisdom/
+# Only Tailscale Serve can reach the published port, so trust its forwarded headers.
+Environment=WISDOM_TRUST_PROXY=1
+ReadOnly=true
+Tmpfs=/tmp
+DropCapability=ALL
+NoNewPrivileges=true
+# StopTimeout= needs Podman 5; this form also works on 4.x.
+PodmanArgs=--stop-timeout=15
+HealthCmd=python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4000/healthz', timeout=3)"
+HealthInterval=30s
+HealthTimeout=5s
+HealthRetries=3
+HealthStartPeriod=10s
+# Start (and auto-update) only counts as done once /healthz passes, so a broken
+# image fails its restart and podman auto-update rolls back to the previous one.
+Notify=healthy
 
 [Service]
-Restart=on-failure
-TimeoutStartSec=120
+Environment=REGISTRY_AUTH_FILE=%h/.config/containers/auth.json
+Restart=always
+TimeoutStartSec=180
 
 [Install]
 WantedBy=default.target

@@ -6,8 +6,13 @@
  * badge. It never navigates or redirects the tab.
  */
 
+// The server URL: an origin plus an optional path prefix, such as
+// https://orca.example.ts.net/wisdom. The served zip rewrites this line.
 const SERVER_ORIGIN = "http://127.0.0.1:8000";
 const STORAGE_KEY = "serverOrigin";
+// A sign-in token from the server's /api/login, and the server URL it is for.
+const TOKEN_KEY = "authToken";
+const TOKEN_SERVER_KEY = "authServer";
 const REQUEST_TIMEOUT_MS = 30_000;
 const BADGE_MS = 6_000;
 const BADGE_ERROR_MS = 9_000;
@@ -136,7 +141,7 @@ async function postSummary(body) {
   const origin = await getServerOrigin();
   let granted = false;
   try {
-    granted = await chrome.permissions.contains({ origins: [`${origin}/*`] });
+    granted = await chrome.permissions.contains({ origins: [`${new URL(origin).origin}/*`] });
   } catch (_) {
     granted = false;
   }
@@ -151,9 +156,14 @@ async function postSummary(body) {
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
   try {
+    const headers = { "Content-Type": "application/json" };
+    const token = await getAuthToken(origin);
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
     const response = await fetch(`${origin}/api/summarize`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body: JSON.stringify(body),
       signal: controller.signal,
     });
@@ -166,6 +176,12 @@ async function postSummary(body) {
       data = null;
     }
 
+    if (response.status === 401) {
+      throw new Error(
+        "Wisdom Extractor needs you to sign in. Open the extension's Options page " +
+        "and enter your username and password.",
+      );
+    }
     if (!response.ok) {
       throw new Error(
         (data && data.error) || `The web server returned HTTP ${response.status}.`,
@@ -220,10 +236,10 @@ function normalizeOrigin(value) {
   if (parsed.username || parsed.password) {
     return "";
   }
-  if (parsed.pathname !== "/" || parsed.search || parsed.hash) {
+  if (!/^(\/[A-Za-z0-9_-]+)*\/?$/.test(parsed.pathname) || parsed.search || parsed.hash) {
     return "";
   }
-  return parsed.origin;
+  return parsed.origin + parsed.pathname.replace(/\/$/, "");
 }
 
 async function getServerOrigin() {
@@ -232,6 +248,16 @@ async function getServerOrigin() {
     return normalizeOrigin(stored[STORAGE_KEY]) || SERVER_ORIGIN;
   } catch (_) {
     return SERVER_ORIGIN;
+  }
+}
+
+async function getAuthToken(origin) {
+  try {
+    const stored = await chrome.storage.local.get([TOKEN_KEY, TOKEN_SERVER_KEY]);
+    // A token only goes to the server that issued it.
+    return stored[TOKEN_SERVER_KEY] === origin ? stored[TOKEN_KEY] || "" : "";
+  } catch (_) {
+    return "";
   }
 }
 
