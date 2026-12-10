@@ -26,6 +26,7 @@ class FakeClient:
     """Routes each agent's prompt to a canned reply and records the calls."""
 
     model = "fake-model"
+    punch_line = "The author argues that culture shapes how voters respond to AI."
 
     def __init__(self, quote="There is strong revealed preference against AI", chunks=3):
         self.quote = quote
@@ -35,7 +36,7 @@ class FakeClient:
 
     def reply(self):
         body = f'(author) Voters fear AI; a pollster cites "{self.quote}". ' + "word " * 40
-        return f"# T\n\n## Thesis\n{body}\n\n## Evidence\n\n"
+        return f"# T\n\n## Punch line\n{self.punch_line}\n\n## Thesis\n{body}\n\n## Evidence\n\n"
 
     def complete(self, system, user, on_text=None):
         with self.lock:
@@ -70,20 +71,22 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(len(client.calls), 2)
         system, user, on_text = client.calls[1]
         self.assertIn("Argument map", system)
-        self.assertIn("## Thesis", system)
+        self.assertLess(system.index("## Punch line"), system.index("## Thesis"))
+        self.assertIn("exactly one concise sentence", system)
         self.assertIn(ARTICLE, user)  # the whole source, not notes
         self.assertIn("Please use the sharing tools", user)  # noise is passed on
         self.assertIsNotNone(on_text)
         self.assertGreater(len(drafts), 1)
         self.assertEqual(drafts[-1], client.reply())
-        self.assertEqual([s["heading"] for s in result["summary"]["sections"]], ["Thesis"])
+        self.assertEqual([s["heading"] for s in result["summary"]["sections"]], ["Punch line", "Thesis"])
+        self.assertIn(f"**Punch line**: {client.punch_line}\n\n**Thesis**:", result["markdown"])
         self.assertTrue(result["checks"]["quotes"][0]["found"])
         self.assertEqual(result["checks"]["unquoted"], [])
         self.assertTrue(result["markdown"].startswith("# T\nFT; author: not named in the text"))
 
     def test_invented_quote_loses_its_quotation_marks(self):
         result = sa.summarize_text(ARTICLE, FakeClient(quote="voters despise every robot"))
-        body = result["summary"]["sections"][0]["body"]
+        body = result["summary"]["sections"][1]["body"]
         self.assertIn("cites voters despise every robot.", body)
         self.assertNotIn('"voters despise every robot"', body)
         self.assertEqual(result["checks"]["unquoted"], ["voters despise every robot"])

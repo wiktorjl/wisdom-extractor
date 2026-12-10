@@ -1,6 +1,8 @@
 # Why American hostility to AI is not universal: argument-map summary
 Financial Times; author unattributed in the text; c. November 2026; genre: opinion column; technique: argument map.
 
+**Punch line**: The author argues that economic prospects, public policy and cultural beliefs help explain why Americans fear AI more than people in much of Asia.
+
 **Thesis**: (author) American hostility to AI is not universal, though the US shapes the debate. Citing NBC data-centre polling and pollster Patrick Ruffini, the author rejects environmental explanations: "American voters hate it." Evidence: surveys show China and much of Asia far more optimistic, Europe pessimistic but less fearful; Bing Song, a UAE official and James Manyika concur.
 
 **Central question**: (author) Why the gap, and what might we learn from each other, as Democrats gain AI-policy sway?

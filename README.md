@@ -3,7 +3,8 @@
 Summarize articles, web pages, and YouTube transcripts with an LLM. Each summary
 takes two calls: a classifier identifies the kind of document, then a
 summarizer reads the whole source and writes a structured summary with the
-technique that suits it. The summary streams into the page as it is written.
+technique that suits it. Each summary opens with a one-sentence punch line
+before the genre-specific sections. The summary streams into the page as it is written.
 
 ## Set up
 
