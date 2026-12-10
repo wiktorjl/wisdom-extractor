@@ -29,7 +29,7 @@ DropCapability=ALL
 NoNewPrivileges=true
 # StopTimeout= needs Podman 5; this form also works on 4.x.
 PodmanArgs=--stop-timeout=15
-HealthCmd=python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4000/healthz', timeout=3)"
+HealthCmd=python -c "import sys, urllib.request; urllib.request.urlopen(sys.argv[1], timeout=3).close()" http://127.0.0.1:4000/healthz
 HealthInterval=30s
 HealthTimeout=5s
 HealthRetries=3
