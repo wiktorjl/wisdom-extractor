@@ -32,6 +32,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 from uuid import uuid4
 import zipfile
 
+import app_version
 import history
 import youtube_transcript
 import summarize_article
@@ -1656,6 +1657,9 @@ PAGE = r"""<!doctype html>
     background: var(--surface); border: 1px solid var(--border);
     font-size: 11.5px; color: var(--muted); line-height: 1.35;
   }
+  .deployment-info {
+    margin: 8px 10px 0; font-size: 11px; line-height: 1.5; color: var(--sidebar-muted);
+  }
   .status-dot {
     width: 8px; height: 8px; border-radius: 50%; flex: none;
     background: var(--muted);
@@ -1989,6 +1993,7 @@ PAGE = r"""<!doctype html>
       <span class="status-dot" aria-hidden="true"></span>
       <span class="status-copy"><strong>Checking model…</strong><span class="status-model">Connecting</span></span>
     </div>
+    <footer class="deployment-info">Version __APP_VERSION__<br>Deployed __DEPLOYED_AT__</footer>
   </aside>
   <div class="overlay" id="overlay" hidden></div>
 
@@ -3375,6 +3380,8 @@ class Handler(BaseHTTPRequestHandler):
     base_path = "/"
     auth: Auth | None = None
     trust_proxy = False
+    app_version = "development"
+    deployed_at = "unavailable"
 
     def parse_request(self) -> bool:
         if not super().parse_request():
@@ -3391,6 +3398,8 @@ class Handler(BaseHTTPRequestHandler):
                 .replace("__BASE_HREF__", html.escape(self.base_path, quote=True))
                 .replace("__SIDEBAR_SIGNOUT__", SIDEBAR_SIGNOUT if signed_in else "")
                 .replace("__NAV_SIGNOUT__", NAV_SIGNOUT if signed_in else "")
+                .replace("__DEPLOYED_AT__", html.escape(self.deployed_at))
+                .replace("__APP_VERSION__", html.escape(self.app_version))
                 .encode("utf-8"))
 
     def _html(self, status: int, page: str, headers: dict[str, str] | None = None) -> None:
@@ -3878,6 +3887,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         server = ThreadingHTTPServer((args.host, args.port), handler)
     except OSError as exc:
         parser.exit(2, f"{parser.prog}: error: {exc}\n")
+    handler.app_version = os.environ.get("WISDOM_APP_VERSION") or app_version.source_version(
+        Path(__file__).resolve().parent)
+    history_path = history.history_file()
+    handler.deployed_at = app_version.deployed_at(
+        handler.app_version, history_path.with_name(history_path.name + ".deployment"))
     print(f"Serving on http://{args.host}:{server.server_port}{base_path} (Ctrl+C to stop)")
     print(f"Sign-in required as {auth.username}." if auth else "Sign-in is off.")
     try:

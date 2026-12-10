@@ -27,6 +27,13 @@ tags:
 The container serves on port 4000, runs as UID 1000, and keeps its history and
 session key in `/data`.
 
+The web app sidebar shows the running version and its deployment time in UTC.
+The version combines the Git commit count and short hash. Each new commit
+advances the count, and rebuilding the same commit keeps its version.
+The server records the first start of the current version beside the history
+file. Restarts retain that time. An upgrade or rollback records a new time.
+For a local image build, use the versioned build command in the `Containerfile`.
+
 ## Deploy on a VPS
 
 These steps take a fresh Linux VPS to a running, auto-updating, signed-in app at
