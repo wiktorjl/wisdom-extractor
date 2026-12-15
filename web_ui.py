@@ -668,6 +668,67 @@ def run_summarization(payload: Any, client: Any, progress=None, on_classificatio
     return result
 
 
+BRAND_MARK_SVG = (
+    '<svg viewBox="6 6 52 52" fill="none">'
+    '<polygon points="21.6,53 25.8,45 32,34.6 32,44" fill="currentColor" fill-opacity="0.58"/>'
+    '<polygon points="32,34.6 38.2,45 42.4,53 32,44" fill="currentColor" fill-opacity="0.76"/>'
+    '<polygon points="10,20 18.2,24.2 25.8,45 21.6,53" fill="currentColor"/>'
+    '<polygon points="54,20 45.8,24.2 38.2,45 42.4,53" fill="currentColor"/>'
+    '<path d="M32 10.6Q33.4 19.2 40.8 20.8Q33.4 22.4 32 31Q30.6 22.4 23.2 20.8Q30.6 19.2 32 10.6Z" fill="currentColor"/>'
+    '</svg>'
+)
+
+FAVICON_SVG = r"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="bg" x1="8%" y1="6%" x2="92%" y2="94%">
+      <stop offset="0%" stop-color="#2e1f7a"/>
+      <stop offset="48%" stop-color="#4f46e5"/>
+      <stop offset="100%" stop-color="#06b6d4"/>
+    </linearGradient>
+    <radialGradient id="aura" cx="50%" cy="32.5%" r="36%">
+      <stop offset="0%" stop-color="#67e8f9" stop-opacity="0.42"/>
+      <stop offset="100%" stop-color="#67e8f9" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="depth" cx="12%" cy="90%" r="44%">
+      <stop offset="0%" stop-color="#1e1b4b" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#1e1b4b" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.38"/>
+      <stop offset="55%" stop-color="#ffffff" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.06"/>
+    </linearGradient>
+    <linearGradient id="wing-l" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#e0e7ff"/>
+    </linearGradient>
+    <linearGradient id="wing-r" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#e0f2fe"/>
+    </linearGradient>
+    <linearGradient id="spark" x1="20%" y1="10%" x2="80%" y2="90%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#cffafe"/>
+    </linearGradient>
+    <filter id="lift" x="-15%" y="-15%" width="130%" height="135%">
+      <feDropShadow dx="0" dy="1.35" stdDeviation="1.3" flood-color="#080a2e" flood-opacity="0.28"/>
+    </filter>
+  </defs>
+  <rect x="1.2" y="1.2" width="61.6" height="61.6" rx="14.8" fill="url(#bg)"/>
+  <rect x="1.2" y="1.2" width="61.6" height="61.6" rx="14.8" fill="url(#aura)"/>
+  <rect x="1.2" y="1.2" width="61.6" height="61.6" rx="14.8" fill="url(#depth)"/>
+  <rect x="1.8" y="1.8" width="60.4" height="60.4" rx="14.2" fill="none" stroke="url(#rim)" stroke-width="1.2"/>
+  <g filter="url(#lift)">
+    <polygon points="21.6,53 25.8,45 32,34.6 32,44" fill="#c7d2fe" fill-opacity="0.72"/>
+    <polygon points="32,34.6 38.2,45 42.4,53 32,44" fill="#a5f3fc" fill-opacity="0.86"/>
+    <polygon points="10,20 18.2,24.2 25.8,45 21.6,53" fill="url(#wing-l)"/>
+    <polygon points="54,20 45.8,24.2 38.2,45 42.4,53" fill="url(#wing-r)"/>
+    <path d="M32 10.6Q33.4 19.2 40.8 20.8Q33.4 22.4 32 31Q30.6 22.4 23.2 20.8Q30.6 19.2 32 10.6Z" fill="url(#spark)"/>
+  </g>
+</svg>
+"""
+
+
 THEME_CSS = r"""/* Shared design tokens, themes, and chrome for Wisdom Extractor */
 :root,
 :root[data-theme="paper"] {
@@ -1053,7 +1114,7 @@ button { cursor: pointer; }
   color: #ffffff;
   box-shadow: var(--accent-shadow), inset 0 1px 0 rgba(255, 255, 255, .28);
 }
-.brand-mark svg { width: 19px; height: 19px; display: block; }
+.brand-mark svg { width: 26px; height: 26px; display: block; }
 .brand-name {
   margin: 0; font-size: 15px; font-weight: 650; line-height: 1.2;
   letter-spacing: -.02em; color: var(--ink);
@@ -1501,6 +1562,8 @@ PAGE = r"""<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Wisdom Extractor</title>
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <script>
 (function(){try{var p=localStorage.getItem("wisdom-theme")||"system",v={system:1,paper:1,obsidian:1,midnight:1,forest:1,sandstone:1};if(!v[p])p="system";var t=p==="system"?(matchMedia("(prefers-color-scheme: dark)").matches?"obsidian":"paper"):p;document.documentElement.dataset.themePref=p;document.documentElement.dataset.theme=t;}catch(e){}})();
 </script>
@@ -1942,11 +2005,7 @@ PAGE = r"""<!doctype html>
   <aside class="sidebar" id="sidebar">
     <div class="sidebar-brand">
       <div class="brand">
-        <div class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 3l2.6 5.4L20 11l-5.4 2.6L12 19l-2.6-5.4L4 11l5.4-2.6L12 3z"/>
-          </svg>
-        </div>
+        <div class="brand-mark" aria-hidden="true">__BRAND_MARK__</div>
         <div>
           <h1 class="brand-name">Wisdom Extractor</h1>
           <p class="brand-sub">Article summaries</p>
@@ -2921,6 +2980,8 @@ TYPES_TEMPLATE = r"""<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Supported summary types · Wisdom Extractor</title>
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <script>
 (function(){try{var p=localStorage.getItem("wisdom-theme")||"system",v={system:1,paper:1,obsidian:1,midnight:1,forest:1,sandstone:1};if(!v[p])p="system";var t=p==="system"?(matchMedia("(prefers-color-scheme: dark)").matches?"obsidian":"paper"):p;document.documentElement.dataset.themePref=p;document.documentElement.dataset.theme=t;}catch(e){}})();
 </script>
@@ -2990,11 +3051,7 @@ TYPES_TEMPLATE = r"""<!doctype html>
 <header class="subpage-header">
   <div class="subpage-header-inner">
     <a class="brand" href="./">
-      <div class="brand-mark" aria-hidden="true">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M12 3l2.6 5.4L20 11l-5.4 2.6L12 19l-2.6-5.4L4 11l5.4-2.6L12 3z"/>
-        </svg>
-      </div>
+      <div class="brand-mark" aria-hidden="true">__BRAND_MARK__</div>
       <div><h1 class="brand-name">Wisdom Extractor</h1><p class="brand-sub">Article summaries</p></div>
     </a>
     <nav class="subpage-nav" aria-label="Primary navigation">
@@ -3076,6 +3133,8 @@ EXTENSION_TEMPLATE = r"""<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Chrome extension · Wisdom Extractor</title>
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <script>
 (function(){try{var p=localStorage.getItem("wisdom-theme")||"system",v={system:1,paper:1,obsidian:1,midnight:1,forest:1,sandstone:1};if(!v[p])p="system";var t=p==="system"?(matchMedia("(prefers-color-scheme: dark)").matches?"obsidian":"paper"):p;document.documentElement.dataset.themePref=p;document.documentElement.dataset.theme=t;}catch(e){}})();
 </script>
@@ -3150,11 +3209,7 @@ EXTENSION_TEMPLATE = r"""<!doctype html>
 <header class="subpage-header">
   <div class="subpage-header-inner">
     <a class="brand" href="./">
-      <div class="brand-mark" aria-hidden="true">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M12 3l2.6 5.4L20 11l-5.4 2.6L12 19l-2.6-5.4L4 11l5.4-2.6L12 3z"/>
-        </svg>
-      </div>
+      <div class="brand-mark" aria-hidden="true">__BRAND_MARK__</div>
       <div><h1 class="brand-name">Wisdom Extractor</h1><p class="brand-sub">Chrome extension</p></div>
     </a>
     <nav class="subpage-nav" aria-label="Primary navigation">
@@ -3263,6 +3318,8 @@ LOGIN_TEMPLATE = r"""<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sign in · Wisdom Extractor</title>
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <script>
 (function(){try{var p=localStorage.getItem("wisdom-theme")||"system",v={system:1,paper:1,obsidian:1,midnight:1,forest:1,sandstone:1};if(!v[p])p="system";var t=p==="system"?(matchMedia("(prefers-color-scheme: dark)").matches?"obsidian":"paper"):p;document.documentElement.dataset.themePref=p;document.documentElement.dataset.theme=t;}catch(e){}})();
 </script>
@@ -3296,11 +3353,7 @@ LOGIN_TEMPLATE = r"""<!doctype html>
 <main class="login-page">
   <form class="login-card" method="post" action="login">
     <div class="login-brand">
-      <div class="brand-mark" aria-hidden="true">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M12 3l2.6 5.4L20 11l-5.4 2.6L12 19l-2.6-5.4L4 11l5.4-2.6L12 3z"/>
-        </svg>
-      </div>
+      <div class="brand-mark" aria-hidden="true">__BRAND_MARK__</div>
       <div><h1>Wisdom Extractor</h1><p>Sign in to continue</p></div>
     </div>
     __ERROR__
@@ -3396,6 +3449,7 @@ class Handler(BaseHTTPRequestHandler):
         signed_in = self.auth is not None
         return (page
                 .replace("__BASE_HREF__", html.escape(self.base_path, quote=True))
+                .replace("__BRAND_MARK__", BRAND_MARK_SVG)
                 .replace("__SIDEBAR_SIGNOUT__", SIDEBAR_SIGNOUT if signed_in else "")
                 .replace("__NAV_SIGNOUT__", NAV_SIGNOUT if signed_in else "")
                 .replace("__DEPLOYED_AT__", html.escape(self.deployed_at))
@@ -3641,6 +3695,16 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/theme.js":
             self._send(200, THEME_JS.encode("utf-8"), "application/javascript; charset=utf-8")
+            return
+        if path == "/favicon.svg":
+            self._send(200, FAVICON_SVG.encode("utf-8"), "image/svg+xml; charset=utf-8")
+            return
+        if path == "/apple-touch-icon.png":
+            icon_path = EXTENSION_DIR / "icons" / "icon128.png"
+            if icon_path.is_file():
+                self._send(200, icon_path.read_bytes(), "image/png")
+            else:
+                self._json(404, {"error": "Icon not found."})
             return
         if path == "/login":
             next_path = _safe_next((parse_qs(urlsplit(self.path).query).get("next") or [""])[0])
