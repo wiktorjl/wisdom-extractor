@@ -179,6 +179,62 @@ class HelperTests(unittest.TestCase):
                 self.assertIsNone(web_ui.history.listing()[1]["cost_usd"])
 
 
+class TagHistoryTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        patcher = mock.patch.dict(
+            os.environ, {"WISDOM_EXTRACTOR_HISTORY": str(Path(directory.name) / "history.json")})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_tags_are_normalized_to_one_case_insensitive_form(self):
+        normalize = web_ui.history.normalize_tags
+        self.assertEqual(normalize(["Machine  Learning", "#machine-learning", " AI "]),
+                         ["machine-learning", "ai"])
+        self.assertEqual(normalize(["policy, Climate,,", "#", "  ", "c#"]), ["policy", "climate", "c#"])
+        self.assertEqual(normalize(["tab\tand\x00null"]), ["tab-and-null"])
+        self.assertEqual(normalize([]), [])
+        self.assertEqual(normalize(["x" * web_ui.history.MAX_TAG_LENGTH, "X" * web_ui.history.MAX_TAG_LENGTH]),
+                         ["x" * web_ui.history.MAX_TAG_LENGTH])
+        for bad in ("ai", None, {"ai": 1}, [1], ["ok", None],
+                    ["x" * (web_ui.history.MAX_TAG_LENGTH + 1)],
+                    [f"t{i}" for i in range(web_ui.history.MAX_TAGS + 1)]):
+            with self.subTest(tags=bad), self.assertRaises(ValueError):
+                normalize(bad)
+
+    def test_tags_are_stored_listed_and_replaced(self):
+        entry = web_ui.history.add({"summary": {"title": "Tagged"}}, 10, tags=["ai"])
+        legacy = web_ui.history.add_error("Failed", 10, "boom")
+        self.assertEqual(entry["tags"], ["ai"])
+        self.assertEqual(legacy["tags"], [])
+        self.assertEqual({item["id"]: item["tags"] for item in web_ui.history.listing()},
+                         {entry["id"]: ["ai"], legacy["id"]: []})
+
+        self.assertEqual(web_ui.history.set_tags(entry["id"], ["Climate", "ai"]),
+                         {"id": entry["id"], "tags": ["climate", "ai"]})
+        self.assertEqual(web_ui.history.get(entry["id"])["tags"], ["climate", "ai"])
+        self.assertIsNone(web_ui.history.set_tags("missing", ["ai"]))
+        with self.assertRaises(ValueError):
+            web_ui.history.set_tags(entry["id"], "ai")
+        self.assertEqual(web_ui.history.get(entry["id"])["tags"], ["climate", "ai"])
+
+        # Rewriting an entry in place keeps its tags, as it keeps its star.
+        web_ui.history.add({"summary": {"title": "Rewritten"}}, 10, entry_id=entry["id"])
+        self.assertEqual(web_ui.history.get(entry["id"])["tags"], ["climate", "ai"])
+
+    def test_entries_from_older_versions_or_hand_edits_read_as_untagged(self):
+        path = web_ui.history.history_file()
+        path.write_text(json.dumps([
+            {"id": "old", "title": "Before tags"},
+            {"id": "odd", "title": "Hand edited", "tags": ["ok", 3, None, ""]},
+            {"id": "str", "title": "Not a list", "tags": "ai"},
+        ]), encoding="utf-8")
+        self.assertEqual({item["id"]: item["tags"] for item in web_ui.history.listing()},
+                         {"old": [], "odd": ["ok"], "str": []})
+        self.assertEqual(web_ui.history.get("odd")["tags"], ["ok"])
+
+
 class OriginTests(unittest.TestCase):
     def test_accepts_http_and_https_origins(self):
         self.assertEqual(web_ui._valid_origin("http://127.0.0.1:8000"),
@@ -526,6 +582,119 @@ class ServerTests(unittest.TestCase):
             )[0],
             403,
         )
+
+    def test_tags_endpoint_replaces_tags_and_history_filters_by_them(self):
+        bees = web_ui.history.add({"summary": {"title": "Bees"}}, 10)["id"]
+        wasps = web_ui.history.add({"summary": {"title": "Wasps"}}, 10)["id"]
+        status, data = self.post({"tags": ["Insects", "#Policy", "insects"]},
+                                 path=f"/api/history/{bees}/tags")
+        self.assertEqual(status, 200)
+        self.assertEqual(data, {"id": bees, "tags": ["insects", "policy"]})
+        self.assertEqual(self.post({"tags": ["insects"]}, path=f"/api/history/{wasps}/tags")[0], 200)
+
+        self.assertEqual(self.request(f"/api/history/{bees}")[1]["tags"], ["insects", "policy"])
+        listing = {item["id"]: item["tags"] for item in self.request("/api/history")[1]["entries"]}
+        self.assertEqual(listing, {bees: ["insects", "policy"], wasps: ["insects"]})
+
+        def ids(query):
+            status, data = self.request("/api/history" + query)
+            self.assertEqual(status, 200)
+            return {item["id"] for item in data["entries"]}
+
+        self.assertEqual(ids("?tag=insects"), {bees, wasps})
+        self.assertEqual(ids("?tag=%23Policy"), {bees})
+        self.assertEqual(ids("?tag=insects&tag=policy"), {bees})
+        self.assertEqual(ids("?tag=missing"), set())
+        self.assertEqual(ids("?tag="), {bees, wasps})
+        self.assertEqual(self.request("/api/history?tag=" + "x" * 41)[0], 400)
+
+        status, data = self.post({"tags": []}, path=f"/api/history/{bees}/tags")
+        self.assertEqual((status, data), (200, {"id": bees, "tags": []}))
+        self.assertEqual(ids("?tag=policy"), set())
+
+    def test_tags_endpoint_validation_and_csrf(self):
+        entry_id = web_ui.history.add({"summary": {"title": "Saved"}}, 10)["id"]
+        path = f"/api/history/{entry_id}/tags"
+        for bad_body in ({}, {"tags": "ai"}, {"tags": [1]}, {"tags": ["x" * 41]},
+                         {"tags": [f"t{i}" for i in range(21)]}, []):
+            with self.subTest(body=bad_body):
+                status, data = self.post(bad_body, path=path)
+                self.assertEqual(status, 400)
+                self.assertIn("error", data)
+        self.assertEqual(self.request(f"/api/history/{entry_id}")[1]["tags"], [])
+        self.assertEqual(self.post({"tags": ["ai"]}, path="/api/history/missing/tags")[0], 404)
+        self.assertEqual(self.post({"tags": ["ai"]}, path="/api/history/a/b/tags")[0], 404)
+        self.assertEqual(self.post({"tags": ["ai"]}, path=path,
+                                   headers={"Origin": "https://evil.example"})[0], 403)
+        self.assertEqual(self.post({"tags": ["ai"]}, path=path,
+                                   headers={"Content-Type": "text/plain"})[0], 403)
+
+    def test_a_processing_summary_cannot_be_tagged_until_it_finishes(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+
+        def fake_run(*args, **kwargs):
+            release.wait(5)
+            return {"summary": {"title": "Done", "sections": []}, "usage": {}}
+
+        with mock.patch.object(web_ui, "run_summarization", side_effect=fake_run), \
+                mock.patch.object(web_ui.Handler, "client_factory", staticmethod(object)):
+            status, job = self.post({"text": "Some text.", "tags": ["Draft"]}, path="/api/summarize")
+            self.assertEqual(status, 202)
+            pending = self.request("/api/history")[1]["entries"][0]
+            self.assertEqual((pending["status"], pending["tags"]), ("processing", ["draft"]))
+            self.assertEqual(self.post({"tags": ["ai"]}, path=f"/api/history/{pending['id']}/tags")[0], 409)
+            release.set()
+            self.assertEqual(self.poll(job["job_id"])[1]["result"]["tags"], ["draft"])
+        self.assertEqual(self.post({"tags": ["ai"]}, path=f"/api/history/{pending['id']}/tags")[0], 200)
+
+    def test_summarize_takes_tags_and_redo_and_retry_keep_them(self):
+        from test_summarize_article import ARTICLE as OPINION
+
+        result = {"summary": {"title": "Opinion", "sections": []}}
+        source = OPINION + "Evidence and context. " * 200
+        with mock.patch.object(web_ui.Handler, "client_factory", staticmethod(object)), \
+                mock.patch.object(web_ui, "run_summarization", side_effect=[
+                    dict(result), RuntimeError("Temporary failure"), dict(result),
+                ]):
+            status, job = self.post({"text": source, "tags": ["Essays", "#AI"]}, path="/api/summarize")
+            self.assertEqual(status, 202)
+            original = self.poll(job["job_id"])[1]["result"]
+            self.assertEqual(original["tags"], ["essays", "ai"])
+            original_path = f"/api/history/{original['history_id']}"
+            # Tags added after the summary was made carry over too.
+            self.assertEqual(self.post({"tags": ["essays", "ai", "later"]}, path=original_path + "/tags")[0], 200)
+
+            # The redo body's own tags are ignored, like its text.
+            status, job = self.post({"direction": "more", "tags": ["other"]}, path=original_path + "/redo")
+            self.assertEqual(status, 202)
+            self.assertEqual(self.poll(job["job_id"])[1]["status"], "error")
+            failed = next(item for item in self.request("/api/history")[1]["entries"]
+                          if item["status"] == "error")
+            self.assertEqual(failed["tags"], ["essays", "ai", "later"])
+
+            status, job = self.post({}, path=f"/api/history/{failed['id']}/retry")
+            self.assertEqual(status, 202)
+            retried = self.poll(job["job_id"])[1]["result"]
+            self.assertEqual(retried["tags"], ["essays", "ai", "later"])
+            self.assertEqual(self.request(f"/api/history/{retried['history_id']}")[1]["tags"],
+                             ["essays", "ai", "later"])
+
+    def test_summarize_rejects_bad_tags(self):
+        for tags in ("ai", [1], ["x" * 41]):
+            with self.subTest(tags=tags):
+                status, data = self.post({"text": "Article text.", "tags": tags}, path="/api/summarize")
+                self.assertEqual(status, 400)
+                self.assertIn("tag", data["error"])
+        self.assertEqual(self.request("/api/history")[1]["entries"], [])
+
+    def test_index_has_tag_controls_matching_the_server_limits(self):
+        with urllib.request.urlopen(self.base + "/") as response:
+            page = response.read().decode("utf-8")
+        for control in ('id="tag-editor"', 'id="tag-input"', 'id="tag-suggestions"', 'id="tag-filter"'):
+            self.assertIn(control, page)
+        self.assertIn(f"var TAG_MAX_LENGTH = {web_ui.history.MAX_TAG_LENGTH};", page)
+        self.assertIn(f"var TAG_MAX_COUNT = {web_ui.history.MAX_TAGS};", page)
 
     def test_history_trim_preserves_starred_entries(self):
         with mock.patch.object(web_ui.history, "MAX_ENTRIES", 3):

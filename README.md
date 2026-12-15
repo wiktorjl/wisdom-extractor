@@ -57,6 +57,33 @@ summarize the original source again.
 Open **Supported summary types** in the sidebar, or visit `/types`, to see every
 content type and the approach it uses.
 
+### Tags
+
+Tag a summary from the box under its title: type a tag and press Enter, or
+separate several with commas. Tags you already use are suggested as you type.
+Tags ignore case, and spaces become hyphens, so `Machine Learning` is stored as
+`machine-learning`. A summary can have up to 20 tags of up to 40 characters.
+More detail, Less detail and Retry make a new summary of the same source, so it
+starts with the same tags.
+
+The sidebar lists your tags with how many summaries use each. Click a tag there,
+or on a summary, to list the summaries that have it. In the history filter, a
+word starting with `#` matches a tag exactly. Other words match titles, types,
+addresses and tag names. For example, `#climate #policy ocean` lists summaries
+tagged both `climate` and `policy` that mention "ocean".
+
+Tags are also available through the API:
+
+```bash
+# replace a summary's tags
+curl -X POST http://127.0.0.1:8000/api/history/<id>/tags \
+     -H 'Content-Type: application/json' -d '{"tags": ["climate", "policy"]}'
+# list summaries that have every tag given
+curl 'http://127.0.0.1:8000/api/history?tag=climate&tag=policy'
+```
+
+`POST /api/summarize` also accepts a `tags` list for the new summary.
+
 ## Chrome extension
 
 A small Manifest V3 Chrome extension lives in `chrome-extension/`. With the web

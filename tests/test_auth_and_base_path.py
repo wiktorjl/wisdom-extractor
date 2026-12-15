@@ -224,6 +224,7 @@ class AuthServerTests(unittest.TestCase):
         self.assertEqual(headers["Location"], "/wisdom/login")
         for method, path in (("GET", "/wisdom/api/history"), ("GET", "/api/config"),
                              ("DELETE", "/wisdom/api/history/x"),
+                             ("POST", "/wisdom/api/history/x/tags"),
                              ("GET", "/wisdom/extension/download")):
             with self.subTest(path=path):
                 status, _, body = self.request(method, path)

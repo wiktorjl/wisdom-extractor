@@ -7,6 +7,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import tempfile
 import threading
 from typing import Any
@@ -15,7 +16,42 @@ from uuid import uuid4
 import youtube_transcript
 
 MAX_ENTRIES = 100
+MAX_TAGS = 20
+MAX_TAG_LENGTH = 40
+_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _lock = threading.Lock()
+
+
+def normalize_tags(values: Any) -> list[str]:
+    """Validate a list of tags and return them in their stored form.
+
+    Tags are case-insensitive: each is lowercased, a leading ``#`` is dropped,
+    and runs of whitespace become a hyphen, so "Machine Learning" and
+    "#machine-learning" are the same tag. A comma separates tags. Order is
+    kept and duplicates are dropped.
+    """
+    if not isinstance(values, list) or not all(isinstance(value, str) for value in values):
+        raise ValueError("tags must be a list of strings.")
+    tags: list[str] = []
+    for value in values:
+        for part in value.split(","):
+            words = _CONTROL_CHARS.sub(" ", part).strip().lstrip("#").split()
+            tag = "-".join(words).lower()
+            if not tag:
+                continue
+            if len(tag) > MAX_TAG_LENGTH:
+                raise ValueError(f"A tag can be at most {MAX_TAG_LENGTH} characters.")
+            if tag not in tags:
+                tags.append(tag)
+    if len(tags) > MAX_TAGS:
+        raise ValueError(f"A summary can have at most {MAX_TAGS} tags.")
+    return tags
+
+
+def _entry_tags(entry: dict[str, Any]) -> list[str]:
+    """The tags stored on an entry, ignoring anything malformed in the file."""
+    tags = entry.get("tags")
+    return [tag for tag in tags if isinstance(tag, str) and tag] if isinstance(tags, list) else []
 
 
 def _finite_nonneg(value: Any) -> float | None:
@@ -107,6 +143,8 @@ def _upsert(entry: dict[str, Any], entry_id: str | None = None) -> dict[str, Any
                     entry[key] = previous.get(key)
             if not entry.get("starred"):
                 entry["starred"] = bool(previous.get("starred"))
+            if not entry.get("tags"):
+                entry["tags"] = _entry_tags(previous)
             entries[index] = entry
         else:
             entry["starred"] = bool(entry.get("starred"))
@@ -120,7 +158,8 @@ def add(result: dict[str, Any], source_chars: int,
         *, entry_id: str | None = None, created_at: str | None = None,
         source_url: str | None = None,
         source_type: str | None = None,
-        source_payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        source_payload: dict[str, Any] | None = None,
+        tags: list[str] | None = None) -> dict[str, Any]:
     """Store a finished pipeline result and return its history entry."""
     checks = result.get("checks") or {}
     usage = result.get("usage") or {}
@@ -147,6 +186,7 @@ def add(result: dict[str, Any], source_chars: int,
         "checks": checks or None,
         "rationale": result.get("rationale"),
         "agents": result.get("agents"),
+        "tags": list(tags or []),
     }
     if source_payload is not None:
         entry["source_payload"] = source_payload
@@ -159,7 +199,8 @@ def add_error(title: str, source_chars: int, error: str,
               source_url: str | None = None,
               source_type: str | None = None,
               source_payload: dict[str, Any] | None = None,
-              detail: str | None = None) -> dict[str, Any]:
+              detail: str | None = None,
+              tags: list[str] | None = None) -> dict[str, Any]:
     """Store a failed summarization so the history shows what happened."""
     entry = {
         "id": entry_id or uuid4().hex[:12],
@@ -184,6 +225,7 @@ def add_error(title: str, source_chars: int, error: str,
         "checks": None,
         "rationale": None,
         "agents": None,
+        "tags": list(tags or []),
     }
     if source_payload is not None:
         entry["source_payload"] = source_payload
@@ -203,6 +245,7 @@ def listing() -> list[dict[str, Any]]:
             item["title"] = title
         item["status"] = entry.get("status") or "done"
         item["starred"] = bool(entry.get("starred"))
+        item["tags"] = _entry_tags(entry)
         items.append(item)
     return items
 
@@ -260,6 +303,7 @@ def get(entry_id: str) -> dict[str, Any] | None:
         result["title"] = title
         youtube_transcript.apply_summary_title(result, title)
     result["starred"] = bool(result.get("starred"))
+    result["tags"] = _entry_tags(result)
     return result
 
 
@@ -273,6 +317,19 @@ def set_starred(entry_id: str, starred: bool) -> dict[str, Any] | None:
                 entry["starred"] = value
                 _write(entries)
                 return {"id": entry_id, "starred": value}
+    return None
+
+
+def set_tags(entry_id: str, tags: Any) -> dict[str, Any] | None:
+    """Replace a stored entry's tags; raises ValueError for invalid tags."""
+    value = normalize_tags(tags)
+    with _lock:
+        entries = _read()
+        for entry in entries:
+            if entry.get("id") == entry_id:
+                entry["tags"] = value
+                _write(entries)
+                return {"id": entry_id, "tags": value}
     return None
 
 
