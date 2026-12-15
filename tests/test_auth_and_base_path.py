@@ -244,8 +244,12 @@ class AuthServerTests(unittest.TestCase):
         self.assertIn('<base href="/wisdom/">', page)
         self.assertIn('action="login"', page)
         self.assertIn('name="next" value="types"', page)
-        status, _, _ = self.request("GET", "/wisdom/theme.css")
-        self.assertEqual(status, 200)
+        self.assertIn('href="favicon.svg"', page)
+        self.assertNotIn("__BRAND_MARK__", page)
+        self.assertIn(web_ui.BRAND_MARK_SVG, page)
+        for asset in ("/wisdom/theme.css", "/wisdom/favicon.svg", "/wisdom/apple-touch-icon.png"):
+            status, _, _ = self.request("GET", asset)
+            self.assertEqual(status, 200, asset)
 
     def test_sign_in_sets_a_scoped_http_only_cookie(self):
         status, headers, _ = self.login(next_path="types")

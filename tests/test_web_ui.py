@@ -370,6 +370,18 @@ class ServerTests(unittest.TestCase):
         self.assertIn("WisdomTheme", js)
         self.assertIn("wisdom-theme", js)
 
+        with urllib.request.urlopen(self.base + "/favicon.svg") as response:
+            self.assertEqual(response.status, 200)
+            self.assertIn("image/svg+xml", response.headers["Content-Type"])
+            svg = response.read().decode("utf-8")
+        self.assertIn("<svg", svg)
+        self.assertIn("<polygon", svg)
+
+        with urllib.request.urlopen(self.base + "/apple-touch-icon.png") as response:
+            self.assertEqual(response.status, 200)
+            self.assertEqual(response.headers["Content-Type"], "image/png")
+            self.assertEqual(response.read()[:8], b"\x89PNG\r\n\x1a\n")
+
         for route in ("/", "/types", "/extension"):
             with self.subTest(route=route):
                 with urllib.request.urlopen(self.base + route) as response:
@@ -377,8 +389,12 @@ class ServerTests(unittest.TestCase):
                     page = response.read().decode("utf-8")
                 self.assertIn('<base href="/">', page)
                 self.assertIn('href="theme.css"', page)
+                self.assertIn('href="favicon.svg"', page)
+                self.assertIn('href="apple-touch-icon.png"', page)
                 self.assertIn('src="theme.js"', page)
                 self.assertNotIn("__NAV_SIGNOUT__", page)
+                self.assertNotIn("__BRAND_MARK__", page)
+                self.assertIn(web_ui.BRAND_MARK_SVG, page)
                 self.assertIn("data-theme-picker", page)
 
     def test_extension_page_and_download(self):
