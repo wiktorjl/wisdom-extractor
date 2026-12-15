@@ -457,6 +457,7 @@ class SummaryJob:
         self.history_source_url = _payload_url(payload)
         self.history_source_type = _payload_source_type(payload)
         self.detail = payload.get("detail", "standard")
+        self.tags = list(payload.get("tags") or [])
         # A YouTube summary keeps the video's own title, in the live draft too.
         self.fixed_title = youtube_transcript.source_title(payload)
         self.pending = True
@@ -493,6 +494,7 @@ class SummaryJob:
                 "source_type": self.history_source_type,
                 "source_chars": self.history_source_chars,
                 "starred": False,
+                "tags": list(self.tags),
                 "detail": self.detail,
             }
 
@@ -509,6 +511,7 @@ class SummaryJob:
             source_type=self.history_source_type,
             source_payload=_source_payload(payload),
             detail=self.detail,
+            tags=self.tags,
         )
 
     def cost(self) -> float | None:
@@ -600,10 +603,12 @@ class SummaryJob:
             source_url=self.history_source_url,
             source_type=self.history_source_type,
             source_payload=_source_payload(payload),
+            tags=self.tags,
         )
         result["history_id"] = entry["id"]
         result["created_at"] = entry["created_at"]
         result["source_url"] = entry["source_url"]
+        result["tags"] = entry["tags"]
         result["redo_options"] = _redo_options(entry)
         with self._lock:
             self.finished = finished
@@ -1570,6 +1575,22 @@ PAGE = r"""<!doctype html>
   .history-search::placeholder { color: var(--placeholder); }
   .history-search:focus { border-color: var(--accent-border); box-shadow: 0 0 0 3px var(--ring); }
 
+  .tag-filter { display: flex; flex-wrap: wrap; gap: 5px; margin: 0 2px 10px; }
+  .tag-filter-chip {
+    display: inline-flex; align-items: center; gap: 5px; max-width: 100%;
+    padding: 3px 8px; border-radius: 999px;
+    border: 1px solid var(--sidebar-border); background: transparent;
+    color: var(--sidebar-muted); font-size: 11.5px; font-weight: 600;
+    transition: background-color .14s ease, border-color .14s ease, color .14s ease;
+  }
+  .tag-filter-chip:hover { background: var(--sidebar-hover); color: var(--sidebar-text); }
+  .tag-filter-chip[aria-pressed="true"] {
+    background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent-text);
+  }
+  .tag-filter-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tag-filter-count { font: 600 10.5px/1 var(--font-mono); opacity: .72; }
+  .tag-filter-more { border-style: dashed; }
+
   .history-list { flex: 1; overflow-y: auto; margin: 0 -4px; padding: 0 4px; }
   .history-group { margin-bottom: 10px; }
   .history-group:last-child { margin-bottom: 2px; }
@@ -1620,6 +1641,10 @@ PAGE = r"""<!doctype html>
     display: block; margin-top: 2px; font-size: 11px; color: var(--sidebar-muted);
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     font-variant-numeric: tabular-nums;
+  }
+  .hi-tags {
+    display: block; margin-top: 3px; font-size: 11px; font-weight: 550; color: var(--accent-text);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
   .hi-actions { display: flex; align-items: center; gap: 1px; padding-right: 4px; flex: none; }
   .hi-star, .hi-del {
@@ -1862,6 +1887,37 @@ PAGE = r"""<!doctype html>
     color: var(--accent-text); text-decoration: none; font-weight: 550;
   }
   .meta-source:hover { text-decoration: underline; }
+  .tag-editor { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 14px; }
+  .tag-pill {
+    display: inline-flex; align-items: center; max-width: 100%; height: 28px;
+    border-radius: 999px; border: 1px solid var(--accent-border);
+    background: var(--accent-soft); color: var(--accent-text);
+    font-size: 12.5px; font-weight: 600;
+  }
+  .tag-pill-name {
+    min-width: 0; height: 100%; padding: 0 3px 0 11px; border: 0; border-radius: 999px 0 0 999px;
+    background: transparent; color: inherit;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .tag-pill-name:hover { text-decoration: underline; }
+  .tag-pill-remove {
+    display: grid; place-items: center; flex: none; width: 20px; height: 20px; margin-right: 4px;
+    border: 0; border-radius: 50%; background: transparent; color: inherit; opacity: .7;
+    transition: opacity .14s ease, background-color .14s ease;
+  }
+  .tag-pill-remove svg { width: 11px; height: 11px; }
+  .tag-pill-remove:hover { opacity: 1; background: var(--accent-soft); }
+  .tag-input {
+    flex: 0 1 170px; min-width: 110px; height: 28px; padding: 0 12px;
+    border-radius: 999px; border: 1px dashed var(--border-strong);
+    background: transparent; color: var(--ink); font-size: 12.5px; outline: 0;
+    transition: border-color .15s ease, box-shadow .15s ease, background-color .15s ease;
+  }
+  .tag-input::placeholder { color: var(--placeholder); }
+  .tag-input:focus {
+    border-style: solid; border-color: var(--accent-border);
+    background: var(--surface); box-shadow: 0 0 0 3px var(--ring);
+  }
   .redo-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
   .redo-hint { margin: 14px 0 0; color: var(--muted); font-size: 12.5px; }
   .badge {
@@ -1971,8 +2027,9 @@ PAGE = r"""<!doctype html>
     </div>
     <div class="history-search-wrap" id="history-search-wrap" hidden>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
-      <input class="history-search" id="history-search" type="search" placeholder="Filter history…" aria-label="Filter history" autocomplete="off">
+      <input class="history-search" id="history-search" type="search" placeholder="Filter history or #tag…" aria-label="Filter history; start a word with # to match a tag" autocomplete="off">
     </div>
+    <div class="tag-filter" id="tag-filter" role="group" aria-label="Filter history by tag" hidden></div>
     <div class="history-list" id="history-list"></div>
 
     <nav class="sidebar-nav" aria-label="Workspace links">
@@ -2070,6 +2127,10 @@ PAGE = r"""<!doctype html>
             </div>
             <h2 id="result-title"></h2>
             <p class="meta" id="result-meta"></p>
+            <div class="tag-editor" id="tag-editor" role="group" aria-label="Tags" hidden>
+              <input class="tag-input" id="tag-input" type="text" list="tag-suggestions" placeholder="Add tags" aria-label="Add tags, separated by commas" autocomplete="off" spellcheck="false" enterkeyhint="done">
+              <datalist id="tag-suggestions"></datalist>
+            </div>
             <div class="redo-actions" id="redo-actions" role="group" aria-label="Redo summary" hidden>
               <button class="ghost" id="more-detail" type="button" hidden>More detail</button>
               <button class="ghost" id="less-detail" type="button" hidden>Less detail</button>
@@ -2102,6 +2163,10 @@ PAGE = r"""<!doctype html>
   var current = null;
   var allHistoryItems = [];
   var starredOnly = false;
+  var tagFilterExpanded = false;
+  var tagSavesInFlight = 0;
+  var tagSavesDone = 0;
+  var tagQueue = Promise.resolve();
   var historySignature = "";
   var pollTimer = null;
   var elapsedTimer = null;
@@ -2114,6 +2179,10 @@ PAGE = r"""<!doctype html>
   var currentGenre = null;
   var HISTORY_GROUPS = ["Today", "Yesterday", "This week", "Last week", "Past 30 days", "Older"];
   var DETAIL_LABELS = { brief: "Brief", detailed: "Detailed" };
+  // Keep in step with history.MAX_TAG_LENGTH and history.MAX_TAGS.
+  var TAG_MAX_LENGTH = 40;
+  var TAG_MAX_COUNT = 20;
+  var TAG_FILTER_ROWS = 2;
   var GENRE_LABELS = {
     news_report: "News report", opinion: "Opinion / analysis", research: "Research paper",
     interview: "Interview", how_to: "How-to", review: "Review",
@@ -2335,20 +2404,263 @@ PAGE = r"""<!doctype html>
     });
   }
 
+  function renderTagSuggestions() {
+    var list = $("tag-suggestions");
+    var own = (current && current.tags) || [];
+    list.textContent = "";
+    tagCounts(allHistoryItems).forEach(function (entry) {
+      if (own.indexOf(entry.tag) !== -1) return;
+      var option = document.createElement("option");
+      option.value = entry.tag;
+      list.appendChild(option);
+    });
+  }
+
+  function renderTagEditor() {
+    var editor = $("tag-editor");
+    var input = $("tag-input");
+    var tags = (current && current.tags) || [];
+    editor.hidden = !(current && current.id && current.status !== "processing" && current.status !== "error");
+    var refocus = false;
+    Array.prototype.slice.call(editor.querySelectorAll(".tag-pill")).forEach(function (pill) {
+      if (pill.contains(document.activeElement)) refocus = true;
+      pill.remove();
+    });
+    tags.forEach(function (tag) {
+      var pill = el("span", "tag-pill");
+      var name = el("button", "tag-pill-name", "#" + tag);
+      name.type = "button";
+      name.title = "Show summaries tagged #" + tag;
+      name.addEventListener("click", function () { showTag(tag); });
+      var remove = el("button", "tag-pill-remove");
+      remove.type = "button";
+      remove.title = "Remove tag";
+      remove.setAttribute("aria-label", "Remove tag " + tag);
+      remove.appendChild(delIcon());
+      remove.addEventListener("click", function () { removeTag(tag); });
+      [name, remove].forEach(function (button) {
+        // Keep focus in the tag box: its blur would save and redraw the pills mid-click.
+        button.addEventListener("mousedown", function (event) { event.preventDefault(); });
+      });
+      pill.appendChild(name);
+      pill.appendChild(remove);
+      editor.insertBefore(pill, input);
+    });
+    input.placeholder = tags.length ? "Add tag" : "Add tags";
+    // A removed pill took the keyboard focus with it.
+    if (refocus) input.focus();
+    renderTagSuggestions();
+  }
+
+  function setLocalTags(id, tags) {
+    allHistoryItems.forEach(function (item) {
+      if (item.id === id) item.tags = tags.slice();
+    });
+    if (current && current.id === id) {
+      current.tags = tags.slice();
+      renderTagEditor();
+    }
+    historySignature = "";
+    renderHistoryList();
+  }
+
+  // Saves run one at a time so the last change the reader made wins.
+  function saveTags(id, tags) {
+    setLocalTags(id, tags);
+    tagSavesInFlight += 1;
+    tagQueue = tagQueue.then(function () {
+      return fetch("api/history/" + encodeURIComponent(id) + "/tags", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tags: tags })
+      }).then(function (r) {
+        return r.json().then(function (data) {
+          if (!r.ok) throw new Error(data.error || r.statusText);
+          return data;
+        });
+      });
+    }).then(function (data) {
+      tagSavesInFlight -= 1;
+      tagSavesDone += 1;
+      if (!tagSavesInFlight) setLocalTags(id, data.tags || []);
+    }, function (err) {
+      tagSavesInFlight -= 1;
+      tagSavesDone += 1;
+      if (current && current.id === id) showError("Could not save tags: " + err.message, true);
+      if (!tagSavesInFlight) loadHistory(true);
+    });
+  }
+
+  // Adds comma-separated tags to the open summary; false if they are invalid.
+  function addTags(text) {
+    if (!current || !current.id) return false;
+    var tags = (current.tags || []).slice();
+    var added = String(text).split(",").map(normalizeTag).filter(Boolean);
+    if (added.some(function (tag) { return Array.from(tag).length > TAG_MAX_LENGTH; })) {
+      showError("A tag can be at most " + TAG_MAX_LENGTH + " characters.", true);
+      return false;
+    }
+    added.forEach(function (tag) {
+      if (tags.indexOf(tag) === -1) tags.push(tag);
+    });
+    if (tags.length > TAG_MAX_COUNT) {
+      showError("A summary can have at most " + TAG_MAX_COUNT + " tags.", true);
+      return false;
+    }
+    showError("", true);
+    if (!sameTags(tags, current.tags)) saveTags(current.id, tags);
+    return true;
+  }
+
+  function commitTagInput() {
+    var input = $("tag-input");
+    if (input.value.trim() && addTags(input.value)) input.value = "";
+  }
+
+  function removeTag(tag) {
+    if (!current || !current.id) return;
+    showError("", true);
+    saveTags(current.id, (current.tags || []).filter(function (item) { return item !== tag; }));
+  }
+
+  // The stored form of a tag, as history.normalize_tags makes it.
+  function normalizeTag(value) {
+    return String(value || "").trim().replace(/^#+/, "").trim()
+      .split(/\s+/).filter(Boolean).join("-").toLowerCase();
+  }
+
+  function sameTags(a, b) {
+    return JSON.stringify(a || []) === JSON.stringify(b || []);
+  }
+
+  // "#ai policy" matches entries tagged ai whose text contains "policy".
+  function parseHistoryQuery(raw) {
+    var tags = [];
+    var words = [];
+    String(raw || "").trim().split(/\s+/).forEach(function (token) {
+      if (!token) return;
+      if (token.charAt(0) !== "#") {
+        words.push(token);
+        return;
+      }
+      var tag = normalizeTag(token);
+      if (tag && tags.indexOf(tag) === -1) tags.push(tag);
+    });
+    return { tags: tags, text: words.join(" ").toLowerCase() };
+  }
+
+  // Every tag in use with its number of entries, most used first.
+  function tagCounts(items) {
+    var counts = new Map();
+    items.forEach(function (item) {
+      (item.tags || []).forEach(function (tag) { counts.set(tag, (counts.get(tag) || 0) + 1); });
+    });
+    return Array.from(counts, function (pair) { return { tag: pair[0], count: pair[1] }; })
+      .sort(function (a, b) { return b.count - a.count || (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : 0); });
+  }
+
+  function renderTagFilter(items, query) {
+    var host = $("tag-filter");
+    var focused = host.contains(document.activeElement) ? document.activeElement.dataset.key : null;
+    host.textContent = "";
+    var counts = tagCounts(items);
+    host.hidden = !counts.length || (items.length < 2 && !query.tags.length);
+    if (host.hidden) return;
+    var isActive = function (tag) { return query.tags.indexOf(tag) !== -1; };
+    if (!tagFilterExpanded) {
+      // Tags in the search come first, so they stay in view when the chips fold.
+      counts.sort(function (a, b) { return isActive(b.tag) - isActive(a.tag); });
+    }
+    var chips = counts.map(function (entry) {
+      var chip = el("button", "tag-filter-chip");
+      chip.type = "button";
+      chip.dataset.key = "tag:" + entry.tag;
+      chip.setAttribute("aria-pressed", isActive(entry.tag) ? "true" : "false");
+      chip.title = (isActive(entry.tag) ? "Stop filtering by #" : "Show summaries tagged #") + entry.tag;
+      chip.appendChild(el("span", "tag-filter-name", "#" + entry.tag));
+      chip.appendChild(el("span", "tag-filter-count", String(entry.count)));
+      chip.addEventListener("click", function () { toggleTagFilter(entry.tag); });
+      host.appendChild(chip);
+      return chip;
+    });
+    // Fold the chips to a few rows so the history list keeps its room.
+    var rows = [];
+    chips.forEach(function (chip) {
+      if (rows.indexOf(chip.offsetTop) === -1) rows.push(chip.offsetTop);
+    });
+    if (rows.length > TAG_FILTER_ROWS) {
+      var toggle = el("button", "tag-filter-chip tag-filter-more");
+      toggle.type = "button";
+      toggle.dataset.key = "more";
+      toggle.setAttribute("aria-expanded", tagFilterExpanded ? "true" : "false");
+      toggle.addEventListener("click", function () {
+        tagFilterExpanded = !tagFilterExpanded;
+        renderHistoryList();
+      });
+      host.appendChild(toggle);
+      if (tagFilterExpanded) {
+        toggle.textContent = "Show fewer";
+      } else {
+        var lastRow = rows[TAG_FILTER_ROWS - 1];
+        var shown = chips.filter(function (chip) {
+          chip.hidden = chip.offsetTop > lastRow;
+          return !chip.hidden;
+        });
+        var label = function () { toggle.textContent = "+" + (chips.length - shown.length) + " more"; };
+        label();
+        while (toggle.offsetTop > lastRow && shown.length > 1) {
+          shown.pop().hidden = true;
+          label();
+        }
+      }
+    }
+    // Re-rendering replaces the chips; keep keyboard focus on the same one.
+    if (focused) {
+      Array.prototype.forEach.call(host.children, function (chip) {
+        if (chip.dataset.key === focused && !chip.hidden) chip.focus();
+      });
+    }
+  }
+
+  // Add or remove a #tag token in the history search, which drives the filter.
+  function toggleTagFilter(tag) {
+    var input = $("history-search");
+    var tokens = input.value.trim().split(/\s+/).filter(Boolean);
+    var kept = tokens.filter(function (token) {
+      return !(token.charAt(0) === "#" && normalizeTag(token) === tag);
+    });
+    if (kept.length === tokens.length) kept.push("#" + tag);
+    input.value = kept.join(" ");
+    renderHistoryList();
+  }
+
+  // List every summary with this tag, from a tag on the summary card.
+  function showTag(tag) {
+    $("history-search").value = "#" + tag;
+    starredOnly = false;
+    renderHistoryList();
+    $("history-list").scrollTop = 0;
+    if (window.matchMedia("(max-width: 860px)").matches) openSidebar();
+  }
+
   function renderHistoryList() {
-    var query = ($("history-search").value || "").trim().toLowerCase();
+    var rawQuery = $("history-search").value || "";
+    var query = parseHistoryQuery(rawQuery);
     var items = allHistoryItems;
     var starredTotal = items.filter(function (item) { return !!item.starred; }).length;
     var filterBtn = $("filter-starred");
     filterBtn.setAttribute("aria-pressed", starredOnly ? "true" : "false");
     $("starred-count").textContent = starredTotal ? String(starredTotal) : "Starred";
 
-    $("history-search-wrap").hidden = items.length < 2;
+    $("history-search-wrap").hidden = items.length < 2 && !rawQuery.trim();
+    renderTagFilter(items, query);
     var filtered = items.filter(function (item) {
       if (starredOnly && !item.starred) return false;
-      if (!query) return true;
-      var hay = ((item.title || "") + " " + (item.genre_label || "") + " " + (item.source_type || "") + " " + (item.source_url || "")).toLowerCase();
-      return hay.indexOf(query) !== -1;
+      var itemTags = item.tags || [];
+      if (query.tags.some(function (tag) { return itemTags.indexOf(tag) === -1; })) return false;
+      if (!query.text) return true;
+      var hay = ((item.title || "") + " " + (item.genre_label || "") + " " + (item.source_type || "") + " " + (item.source_url || "") + " " + itemTags.join(" ")).toLowerCase();
+      return hay.indexOf(query.text) !== -1;
     });
     var list = $("history-list");
     list.textContent = "";
@@ -2358,7 +2670,7 @@ PAGE = r"""<!doctype html>
       return;
     }
     if (!filtered.length) {
-      list.appendChild(el("div", "history-empty", starredOnly && !query ? "No starred summaries yet." : "No matching summaries."));
+      list.appendChild(el("div", "history-empty", starredOnly && !rawQuery.trim() ? "No starred summaries yet." : "No matching summaries."));
       return;
     }
     var now = new Date();
@@ -2399,6 +2711,9 @@ PAGE = r"""<!doctype html>
           metaNode.insertBefore(el("span", "hi-dot"), metaNode.firstChild);
         }
         open.appendChild(metaNode);
+        if (item.tags && item.tags.length) {
+          open.appendChild(el("span", "hi-tags", item.tags.map(function (tag) { return "#" + tag; }).join(" ")));
+        }
         open.addEventListener("click", function () { openEntry(item.id); });
         row.appendChild(open);
         if (item.status !== "processing") {
@@ -2434,10 +2749,16 @@ PAGE = r"""<!doctype html>
   }
 
   function loadHistory(force) {
+    var savesBefore = tagSavesDone;
     fetch("api/history").then(function (r) {
       if (!r.ok) throw new Error(r.statusText);
       return r.json();
     }).then(function (data) {
+      // A listing that overlapped a tag save may predate it; the next poll will be current.
+      if (tagSavesInFlight || savesBefore !== tagSavesDone) {
+        historySignature = "";
+        return;
+      }
       var items = data.entries || [];
       var signature = JSON.stringify([items, current && current.id, new Date().toDateString()]);
       if (!force && signature === historySignature) return;
@@ -2449,16 +2770,25 @@ PAGE = r"""<!doctype html>
           current.starred = match.starred;
           updateStarButton();
         }
+        if (match && Array.isArray(match.tags) && !sameTags(match.tags, current.tags)) {
+          current.tags = match.tags.slice();
+          renderTagEditor();
+        }
       }
       renderHistoryList();
+      renderTagSuggestions();
     }).catch(function () {});
   }
 
   function renderResult(data) {
+    var previousId = current && current.id;
     current = data;
     if (!current.id && current.history_id) current.id = current.history_id;
     current.starred = !!current.starred;
+    current.tags = Array.isArray(current.tags) ? current.tags : [];
     updateStarButton();
+    if (current.id !== previousId) $("tag-input").value = "";
+    renderTagEditor();
     var summary = data.summary || {};
     var verification = data.verification || null;
     var checks = data.checks || (verification && verification.checks) || {};
@@ -2871,6 +3201,33 @@ PAGE = r"""<!doctype html>
   $("filter-starred").addEventListener("click", function () {
     starredOnly = !starredOnly;
     renderHistoryList();
+  });
+  $("tag-input").addEventListener("keydown", function (event) {
+    if (event.key === "Enter" && !event.isComposing) {
+      event.preventDefault();
+      commitTagInput();
+    } else if (event.key === "Escape") {
+      this.value = "";
+      this.blur();
+    }
+  });
+  $("tag-input").addEventListener("input", function (event) {
+    var value = this.value;
+    var cut = value.lastIndexOf(",");
+    if (cut !== -1) {
+      // A comma finishes the tags before it.
+      if (addTags(value.slice(0, cut))) this.value = value.slice(cut + 1).replace(/^\s+/, "");
+    } else if (event.inputType === "insertReplacementText" &&
+               Array.prototype.some.call($("tag-suggestions").options, function (option) {
+                 return option.value === value;
+               })) {
+      // Picking a suggestion adds it straight away.
+      commitTagInput();
+    }
+  });
+  $("tag-input").addEventListener("blur", function () {
+    // Switching windows keeps the half-typed tag in the box for later.
+    if (document.hasFocus()) commitTagInput();
   });
   $("star-btn").addEventListener("click", function () {
     if (!current || !current.id) return;
@@ -3670,7 +4027,16 @@ class Handler(BaseHTTPRequestHandler):
                         f'attachment; filename="{EXTENSION_ARCHIVE_NAME}"',
                 })
         elif path == "/api/history":
-            self._json(200, {"entries": _history_entries()})
+            try:
+                wanted = history.normalize_tags(parse_qs(urlsplit(self.path).query).get("tag", []))
+            except ValueError as exc:
+                self._json(400, {"error": str(exc)})
+                return
+            entries = _history_entries()
+            if wanted:
+                entries = [entry for entry in entries
+                           if set(wanted) <= set(entry.get("tags") or [])]
+            self._json(200, {"entries": entries})
         elif (entry_id := _path_item_id(path, "/api/history/")) is not None:
             entry = _pending_entry(entry_id) or history.get(entry_id)
             if entry is None:
@@ -3755,7 +4121,7 @@ class Handler(BaseHTTPRequestHandler):
         if detail is None:
             self._json(409, {"error": "This summary is already at that detail limit."})
             return None
-        return {**source, "detail": detail}
+        return {**source, "detail": detail, "tags": entry["tags"]}
 
     def _retry_payload(self, entry_id: str) -> dict[str, Any] | None:
         entry = history.get(entry_id)
@@ -3766,7 +4132,7 @@ class Handler(BaseHTTPRequestHandler):
         if entry.get("status") != "error" or not source:
             self._json(409, {"error": "Only failed summaries with a saved source can be retried."})
             return None
-        return {**source, "detail": entry.get("detail") or "standard"}
+        return {**source, "detail": entry.get("detail") or "standard", "tags": entry["tags"]}
 
     def do_POST(self) -> None:  # noqa: N802
         path = self.path.split("?", 1)[0]
@@ -3782,9 +4148,10 @@ class Handler(BaseHTTPRequestHandler):
         if not self._require_auth(path):
             return
         star_id = _path_history_action_id(path, "star")
+        tags_id = _path_history_action_id(path, "tags")
         redo_id = _path_history_action_id(path, "redo")
         retry_id = _path_history_action_id(path, "retry")
-        if not (star_id or redo_id or retry_id or path == "/api/summarize"):
+        if not (star_id or tags_id or redo_id or retry_id or path == "/api/summarize"):
             self._json(404, {"error": "Not found."})
             return
         try:
@@ -3794,6 +4161,20 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(payload, dict) or not isinstance(payload.get("starred"), bool):
                     raise ValueError("starred must be a boolean.")
                 updated = history.set_starred(star_id, payload["starred"])
+                if updated is None:
+                    self._json(404, {"error": "Summary not found."})
+                else:
+                    self._json(200, updated)
+                return
+            if tags_id is not None:
+                self._check_origin(allow_extension=True, require_json=True)
+                payload = self._read_payload()
+                if not isinstance(payload, dict) or "tags" not in payload:
+                    raise ValueError("tags must be a list of strings.")
+                if _pending_entry(tags_id) is not None:
+                    self._json(409, {"error": "Wait for the summary to finish before tagging it."})
+                    return
+                updated = history.set_tags(tags_id, payload["tags"])
                 if updated is None:
                     self._json(404, {"error": "Summary not found."})
                 else:
@@ -3821,6 +4202,8 @@ class Handler(BaseHTTPRequestHandler):
                 payload.pop("detail", None)
                 if "youtube" in payload:
                     payload = prepare_youtube_payload(payload)
+            if "tags" in payload:
+                payload["tags"] = history.normalize_tags(payload["tags"])
             if not isinstance(payload.get("text"), str):
                 raise ValueError("text must be a string.")
             if not payload["text"].strip():
