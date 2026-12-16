@@ -54,6 +54,21 @@ def _entry_tags(entry: dict[str, Any]) -> list[str]:
     return [tag for tag in tags if isinstance(tag, str) and tag] if isinstance(tags, list) else []
 
 
+def existing_tags() -> list[str]:
+    """Return the distinct, valid tag names currently saved in history."""
+    with _lock:
+        entries = _read()
+    tags = set()
+    for entry in entries:
+        for tag in _entry_tags(entry):
+            try:
+                if normalize_tags([tag]) == [tag]:
+                    tags.add(tag)
+            except ValueError:
+                continue  # Ignore malformed tags in hand-edited history.
+    return sorted(tags)
+
+
 def _finite_nonneg(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
@@ -124,7 +139,8 @@ def _trim(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return kept
 
 
-def _upsert(entry: dict[str, Any], entry_id: str | None = None) -> dict[str, Any]:
+def _upsert(entry: dict[str, Any], entry_id: str | None = None, *,
+            default_tag: str | None = None) -> dict[str, Any]:
     """Insert an entry, or replace the entry with the same id in place."""
     with _lock:
         entries = _read()
@@ -147,6 +163,10 @@ def _upsert(entry: dict[str, Any], entry_id: str | None = None) -> dict[str, Any
                 entry["tags"] = _entry_tags(previous)
             entries[index] = entry
         else:
+            # A user may have removed the last occurrence while Jev was deciding.
+            if default_tag and not entry.get("tags") and any(
+                    default_tag in _entry_tags(item) for item in entries):
+                entry["tags"] = [default_tag]
             entry["starred"] = bool(entry.get("starred"))
             entries.insert(0, entry)
         _write(_trim(entries))
@@ -159,7 +179,7 @@ def add(result: dict[str, Any], source_chars: int,
         source_url: str | None = None,
         source_type: str | None = None,
         source_payload: dict[str, Any] | None = None,
-        tags: list[str] | None = None) -> dict[str, Any]:
+        tags: list[str] | None = None, default_tag: str | None = None) -> dict[str, Any]:
     """Store a finished pipeline result and return its history entry."""
     checks = result.get("checks") or {}
     usage = result.get("usage") or {}
@@ -190,7 +210,9 @@ def add(result: dict[str, Any], source_chars: int,
     }
     if source_payload is not None:
         entry["source_payload"] = source_payload
-    return _upsert(entry, entry_id)
+    if result.get("tag_status"):
+        entry["tag_status"] = result["tag_status"]
+    return _upsert(entry, entry_id, default_tag=default_tag)
 
 
 def add_error(title: str, source_chars: int, error: str,
@@ -227,6 +249,10 @@ def add_error(title: str, source_chars: int, error: str,
         "agents": None,
         "tags": list(tags or []),
     }
+    if tags is None:
+        # A retry will be the first successful extraction. An explicit empty
+        # list, including one inherited from a redo, must stay empty.
+        entry["tag_on_retry"] = True
     if source_payload is not None:
         entry["source_payload"] = source_payload
     return _upsert(entry, entry_id)
@@ -328,6 +354,8 @@ def set_tags(entry_id: str, tags: Any) -> dict[str, Any] | None:
         for entry in entries:
             if entry.get("id") == entry_id:
                 entry["tags"] = value
+                entry.pop("tag_on_retry", None)
+                entry.pop("tag_status", None)
                 _write(entries)
                 return {"id": entry_id, "tags": value}
     return None

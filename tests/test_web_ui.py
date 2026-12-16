@@ -233,6 +233,16 @@ class TagHistoryTests(unittest.TestCase):
         self.assertEqual({item["id"]: item["tags"] for item in web_ui.history.listing()},
                          {"old": [], "odd": ["ok"], "str": []})
         self.assertEqual(web_ui.history.get("odd")["tags"], ["ok"])
+        self.assertEqual(web_ui.history.existing_tags(), ["ok"])
+
+    def test_default_must_still_exist_when_saving(self):
+        history = web_ui.history
+        first = history.add({}, 12, tags=["bees", "pollination"])
+        history.add({}, 12, tags=["bees", "bad,tag", "x" * 41])
+        self.assertEqual(history.existing_tags(), ["bees", "pollination"])
+        history.set_tags(first["id"], [])
+        self.assertEqual(history.add({}, 10, default_tag="pollination")["tags"], [])
+        self.assertEqual(history.add({}, 10, default_tag="bees")["tags"], ["bees"])
 
 
 class OriginTests(unittest.TestCase):
@@ -695,6 +705,119 @@ class ServerTests(unittest.TestCase):
             self.assertEqual(retried["tags"], ["essays", "ai", "later"])
             self.assertEqual(self.request(f"/api/history/{retried['history_id']}")[1]["tags"],
                              ["essays", "ai", "later"])
+
+    @mock.patch.dict(os.environ, {"JEV_API_KEY": "test-jev-key"})
+    @mock.patch("jev.http.client.HTTPSConnection")
+    def test_jev_tags_new_extractions_and_respects_changes(self, connect):
+        from test_summarize_article import FakeClient
+
+        web_ui.history.add({"summary": {"title": "Old article"}}, 10, tags=["ai", "policy"])
+        web_ui.history.add({}, 10, tags=["ai", "climate"])
+        response = connect.return_value.getresponse.return_value.__enter__.return_value
+        response.status = 200
+        response.read.return_value = b'{"answers":{"tag":{"type":"choice","choice":"ai"}}}'
+
+        with mock.patch.object(web_ui.Handler, "client_factory", staticmethod(FakeClient)):
+            status, job = self.post({"text": ARTICLE, "url": "https://example.org/private"})
+            self.assertEqual(status, 202)
+            result = self.poll(job["job_id"])[1]["result"]
+            self.assertEqual(result["tags"], ["ai"])
+            path = f"/api/history/{result['history_id']}"
+            self.assertEqual(self.request(path)[1]["tags"], ["ai"])
+            matches = self.request("/api/history?tag=ai")[1]["entries"]
+            self.assertIn(result["history_id"], [item["id"] for item in matches])
+
+            connect.assert_called_once_with("api.typesafe.ai", timeout=mock.ANY)
+            self.assertTrue(0 < connect.call_args.kwargs["timeout"] <= 3)
+            call = connect.return_value.request.call_args
+            self.assertEqual(call.args, ("POST", "/v1/systemone"))
+            self.assertEqual(call.kwargs["headers"]["Authorization"], "Bearer test-jev-key")
+            body = json.loads(call.kwargs["body"])
+            self.assertEqual(body["model"], "jev-latest")
+            self.assertEqual(body["state"], result["summary"])
+            self.assertEqual(body["questions"]["tag"]["type"], "choice")
+            self.assertEqual(body["questions"]["tag"]["criteria"],
+                             {"ai": None, "climate": None, "policy": None})
+            self.assertNotIn("test-jev-key", json.dumps([self.request("/api/config"), result]))
+            self.assertNotIn("test-jev-key", Path(self.history_path).read_text())
+
+            for tags in (["policy"], []):
+                self.assertEqual(self.post({"tags": tags}, path=path + "/tags")[0], 200)
+                self.assertEqual(self.request(path)[1]["tags"], tags)
+                _, redo = self.post({"direction": "more"}, path=path + "/redo")
+                self.assertEqual(self.poll(redo["job_id"])[1]["result"]["tags"], tags)
+                _, explicit = self.post({"text": ARTICLE, "tags": tags})
+                self.assertEqual(self.poll(explicit["job_id"])[1]["result"]["tags"], tags)
+            connect.assert_called_once()
+
+    @mock.patch.dict(os.environ, {"JEV_API_KEY": "", "TYPESAFE_API_KEY": ""})
+    @mock.patch("jev.http.client.HTTPSConnection")
+    def test_jev_skips_missing_key_or_no_choice(self, connect):
+        from test_summarize_article import FakeClient
+
+        def new_result():
+            _, job = self.post({"text": ARTICLE})
+            return self.poll(job["job_id"])[1]["result"]
+
+        with mock.patch.object(web_ui.Handler, "client_factory", staticmethod(FakeClient)):
+            os.environ["TYPESAFE_API_KEY"] = "test-key"
+            empty = new_result()
+            self.assertEqual(empty["tags"], [])
+            self.assertEqual(empty["tag_status"], "no_tags")
+            web_ui.history.add({}, 1, tags=["one"])
+            self.assertEqual(new_result()["tags"], ["one"])
+            web_ui.history.add({}, 1, tags=["two"])
+            os.environ["TYPESAFE_API_KEY"] = ""
+            disabled = new_result()
+            self.assertEqual(disabled["tags"], [])
+            self.assertNotIn("tag_status", disabled)
+        connect.assert_not_called()
+
+    @mock.patch.dict(os.environ, {"JEV_API_KEY": "test-key"})
+    @mock.patch("jev.http.client.HTTPSConnection")
+    def test_jev_failure_does_not_lose_a_summary_or_create_a_tag(self, connect):
+        from test_summarize_article import FakeClient
+
+        web_ui.history.add({}, 1, tags=["ai", "climate"])
+        response = connect.return_value.getresponse.return_value.__enter__.return_value
+        response.status = 200
+        response.read.side_effect = [b'{"answers":{"tag":{"type":"choice","choice":"invented"}}}',
+                                     b'not JSON', TimeoutError("test-key")]
+        with mock.patch.object(web_ui.Handler, "client_factory", staticmethod(FakeClient)), \
+                self.assertLogs("jev", level="WARNING") as warnings:
+            for status in (200, 200, 200, 401):
+                response.status = status
+                _, job = self.post({"text": ARTICLE})
+                done = self.poll(job["job_id"])[1]
+                self.assertEqual(done["status"], "done")
+                self.assertEqual(done["result"]["tags"], [])
+                entry = web_ui.history.get(done["result"]["history_id"])
+                self.assertEqual(entry["tags"], [])
+                self.assertEqual(entry["tag_status"], "unavailable")
+                self.assertTrue(entry["summary"]["sections"])
+                web_ui.history.set_tags(entry["id"], ["climate"])
+                self.assertNotIn("tag_status", web_ui.history.get(entry["id"]))
+        self.assertEqual(connect.call_count, 4)
+        self.assertNotIn("test-key", str(warnings.output))
+
+    @mock.patch.dict(os.environ, {"JEV_API_KEY": "test-key"})
+    @mock.patch("jev.choose_tag", return_value="bees")
+    def test_jev_sees_the_final_youtube_title_on_first_successful_retry(self, choose):
+        web_ui.history.add({}, 1, tags=["bees", "fruit"])
+        video = {"video_id": YOUTUBE_ID, "title": "Keeping bees",
+                 "cues": [{"start_ms": 0, "text": "Original transcript"}]}
+        with mock.patch.object(web_ui.Handler, "client_factory", staticmethod(object)), \
+                mock.patch.object(web_ui, "run_summarization", side_effect=[
+                    RuntimeError("Temporary failure"), {"summary": {"title": "Generated"}},
+                ]):
+            _, job = self.post({"youtube": video}, headers={"Origin": "chrome-extension://abc"})
+            self.assertEqual(self.poll(job["job_id"])[1]["status"], "error")
+            choose.assert_not_called()
+            failed = next(e for e in web_ui.history.listing() if e["status"] == "error")
+            _, retry = self.post({}, path=f"/api/history/{failed['id']}/retry")
+            result = self.poll(retry["job_id"])[1]["result"]
+            self.assertEqual(result["tags"], ["bees"])
+            self.assertEqual(choose.call_args.args[1], {"title": "Keeping bees"})
 
     def test_summarize_rejects_bad_tags(self):
         for tags in ("ai", [1], ["x" * 41]):

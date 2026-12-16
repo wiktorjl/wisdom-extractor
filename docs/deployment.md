@@ -116,6 +116,7 @@ ${EDITOR:-nano} ~/.config/wisdom-extractor/wisdom.env
 ```ini
 OPENROUTER_API_KEY=sk-or-...
 # SUMMARIZER_MODEL=openai/gpt-4.1-mini
+# JEV_API_KEY=...
 WISDOM_USERNAME=me
 WISDOM_PASSWORD=a long passphrase
 ```

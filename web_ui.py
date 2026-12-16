@@ -34,6 +34,7 @@ import zipfile
 
 import app_version
 import history
+import jev
 import youtube_transcript
 import summarize_article
 
@@ -511,7 +512,7 @@ class SummaryJob:
             source_type=self.history_source_type,
             source_payload=_source_payload(payload),
             detail=self.detail,
-            tags=self.tags,
+            tags=self.tags if "tags" in payload else None,
         )
 
     def cost(self) -> float | None:
@@ -566,8 +567,6 @@ class SummaryJob:
         worker.start()
         limit = _job_timeout()
         worker.join(limit)
-        finished = time.monotonic()
-        duration = finished - self.started
         error_msg = None
         if worker.is_alive():
             error_msg = (f"Summarization did not finish within {limit:.0f}s. "
@@ -575,7 +574,8 @@ class SummaryJob:
         elif "error" in outcome:
             error_msg = str(outcome["error"]) or outcome["error"].__class__.__name__
         if error_msg is not None:
-            self._record_error(payload, error_msg, duration)
+            finished = time.monotonic()
+            self._record_error(payload, error_msg, finished - self.started)
             with self._lock:
                 self.finished = finished
                 self.error = error_msg
@@ -586,6 +586,18 @@ class SummaryJob:
         result = outcome["result"]
         if self.fixed_title:
             youtube_transcript.apply_summary_title(result, self.fixed_title)
+        default_tag = None
+        # Explicit tags (including []) and detail changes keep the user's choice.
+        if "tags" not in payload and (key := jev.api_key_from_env()):
+            candidates = history.existing_tags()
+            if candidates:
+                self.progress("Choosing a tag with Jev")
+                default_tag = jev.choose_tag(key, result["summary"], candidates,
+                                             deadline=self.started + limit)
+            if default_tag is None:
+                result["tag_status"] = "unavailable" if candidates else "no_tags"
+        finished = time.monotonic()
+        duration = finished - self.started
         source_chars = result.pop("source_chars", 0)
         result["duration_seconds"] = round(duration, 1)
         result["detail"] = self.detail
@@ -604,6 +616,7 @@ class SummaryJob:
             source_type=self.history_source_type,
             source_payload=_source_payload(payload),
             tags=self.tags,
+            default_tag=default_tag,
         )
         result["history_id"] = entry["id"]
         result["created_at"] = entry["created_at"]
@@ -1977,6 +1990,7 @@ PAGE = r"""<!doctype html>
     transition: border-color .15s ease, box-shadow .15s ease, background-color .15s ease;
   }
   .tag-input::placeholder { color: var(--placeholder); }
+  .tag-hint { color: var(--muted); font-size: 12.5px; }
   .tag-input:focus {
     border-style: solid; border-color: var(--accent-border);
     background: var(--surface); box-shadow: 0 0 0 3px var(--ring);
@@ -2189,6 +2203,7 @@ PAGE = r"""<!doctype html>
             <div class="tag-editor" id="tag-editor" role="group" aria-label="Tags" hidden>
               <input class="tag-input" id="tag-input" type="text" list="tag-suggestions" placeholder="Add tags" aria-label="Add tags, separated by commas" autocomplete="off" spellcheck="false" enterkeyhint="done">
               <datalist id="tag-suggestions"></datalist>
+              <span class="tag-hint" id="tag-hint" hidden></span>
             </div>
             <div class="redo-actions" id="redo-actions" role="group" aria-label="Redo summary" hidden>
               <button class="ghost" id="more-detail" type="button" hidden>More detail</button>
@@ -2473,6 +2488,15 @@ PAGE = r"""<!doctype html>
       option.value = entry.tag;
       list.appendChild(option);
     });
+    var hint = $("tag-hint");
+    var status = current && current.tag_status;
+    hint.textContent = "";
+    if (!own.length && status === "unavailable") {
+      hint.textContent = "Jev couldn’t pick a tag. You can add one here.";
+    } else if (!own.length && status === "no_tags" && !list.options.length) {
+      hint.textContent = "Add your first tag here so Jev can use it for future summaries.";
+    }
+    hint.hidden = !hint.textContent;
   }
 
   function renderTagEditor() {
@@ -2517,6 +2541,7 @@ PAGE = r"""<!doctype html>
     });
     if (current && current.id === id) {
       current.tags = tags.slice();
+      delete current.tag_status;
       renderTagEditor();
     }
     historySignature = "";
@@ -2580,6 +2605,7 @@ PAGE = r"""<!doctype html>
     if (!current || !current.id) return;
     showError("", true);
     saveTags(current.id, (current.tags || []).filter(function (item) { return item !== tag; }));
+    $("tag-input").focus();
   }
 
   // The stored form of a tag, as history.normalize_tags makes it.
@@ -2829,8 +2855,10 @@ PAGE = r"""<!doctype html>
           current.starred = match.starred;
           updateStarButton();
         }
-        if (match && Array.isArray(match.tags) && !sameTags(match.tags, current.tags)) {
+        if (match && match.status !== "processing" && Array.isArray(match.tags) &&
+            !sameTags(match.tags, current.tags)) {
           current.tags = match.tags.slice();
+          delete current.tag_status;
           renderTagEditor();
         }
       }
@@ -3172,10 +3200,15 @@ PAGE = r"""<!doctype html>
     startSummaryJob("api/history/" + encodeURIComponent(id) + "/retry", {});
   }
 
-  function startSummaryJob(path, payload, previous, title) {
+  async function startSummaryJob(path, payload, previous, title) {
     var restart = function () { startSummaryJob(path, payload, previous, title); };
     var req = beginRequest();
     startLoading(0, title);
+    // A detail change inherits the saved tags, including a just-cleared default.
+    if (previous && tagSavesInFlight) {
+      await tagQueue;
+      if (req.token !== viewToken) return;
+    }
     fetch(path, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -4196,7 +4229,10 @@ class Handler(BaseHTTPRequestHandler):
         if entry.get("status") != "error" or not source:
             self._json(409, {"error": "Only failed summaries with a saved source can be retried."})
             return None
-        return {**source, "detail": entry.get("detail") or "standard", "tags": entry["tags"]}
+        payload = {**source, "detail": entry.get("detail") or "standard"}
+        if not entry.get("tag_on_retry"):
+            payload["tags"] = entry["tags"]
+        return payload
 
     def do_POST(self) -> None:  # noqa: N802
         path = self.path.split("?", 1)[0]

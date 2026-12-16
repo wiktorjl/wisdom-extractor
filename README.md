@@ -1,8 +1,8 @@
 # wisdom-extractor
 
-Summarize articles, web pages, and YouTube transcripts with an LLM. Each summary
-takes two calls: a classifier identifies the kind of document, then a
-summarizer reads the whole source and writes a structured summary with the
+Summarize articles, web pages, and YouTube transcripts with an LLM. A
+classifier identifies the kind of document, then a summarizer reads the
+whole source and writes a structured summary with the
 technique that suits it. Each summary opens with a one-sentence punch line
 before the genre-specific sections. The summary streams into the page as it is written.
 
@@ -59,12 +59,11 @@ content type and the approach it uses.
 
 ### Tags
 
-Tag a summary from the box under its title: type a tag and press Enter, or
-separate several with commas. Tags you already use are suggested as you type.
+Type a tag in the box under a summary's title and press Enter, or separate
+several tags with commas. Tags you already use are suggested as you type.
 Tags ignore case, and spaces become hyphens, so `Machine Learning` is stored as
 `machine-learning`. A summary can have up to 20 tags of up to 40 characters.
-More detail, Less detail and Retry make a new summary of the same source, so it
-starts with the same tags.
+**More detail**, **Less detail** and **Retry** keep your edits.
 
 The sidebar lists your tags with how many summaries use each. Click a tag there,
 or on a summary, to list the summaries that have it. In the history filter, a
@@ -72,17 +71,36 @@ word starting with `#` matches a tag exactly. Other words match titles, types,
 addresses and tag names. For example, `#climate #policy ocean` lists summaries
 tagged both `climate` and `policy` that mention "ocean".
 
-Tags are also available through the API:
+The API supports replacing tags and filtering history by tag.
 
 ```bash
 # replace a summary's tags
-curl -X POST http://127.0.0.1:8000/api/history/<id>/tags \
+curl -X POST 'http://127.0.0.1:8000/api/history/<id>/tags' \
      -H 'Content-Type: application/json' -d '{"tags": ["climate", "policy"]}'
 # list summaries that have every tag given
 curl 'http://127.0.0.1:8000/api/history?tag=climate&tag=policy'
 ```
 
 `POST /api/summarize` also accepts a `tags` list for the new summary.
+
+#### Automatic tags with Jev
+
+Set `JEV_API_KEY` in the server's `.env` to your
+[TypeSafe API key](https://docs.typesafe.ai/introduction/quickstart) and restart
+the server. The server also accepts `TYPESAFE_API_KEY`. Keep your summarizer
+key in place. If you have no tags yet, add a few to saved summaries to give
+Jev a list to choose from.
+
+Each new web or Chrome extension summary gets one default tag from history.
+With two or more tags, the server sends the finished title, summary sections
+and tag names to [Jev](https://docs.typesafe.ai/primitives/choice). The original
+source stays out of this request. The displayed cost estimate covers
+summarization only. With just one tag, the server applies it locally. If Jev
+fails or takes longer than three seconds, the summary still saves without a tag.
+
+To change the tag, click **×** beside it and pick or type a replacement.
+Supplying `tags` to `POST /api/summarize` overrides the default, including
+`"tags": []` to leave a summary untagged. Existing summaries stay as they are.
 
 ## Chrome extension
 
