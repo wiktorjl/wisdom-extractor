@@ -102,6 +102,33 @@ To change the tag, click **×** beside it and pick or type a replacement.
 Supplying `tags` to `POST /api/summarize` overrides the default, including
 `"tags": []` to leave a summary untagged. Existing summaries stay as they are.
 
+### Chat
+
+Ask questions in the **Chat about this summary** box under any finished summary.
+Answers draw on the summary and the full source text saved with it, and appear
+as they are written. Press Enter to send and Shift+Enter for a new line. The
+model is told to say when the document does not answer a question. Unlike quotes
+in summaries, quotes in answers are not checked against the source.
+
+Each summary keeps its own conversation in `history.json`, up to the latest 200
+messages. A new question is sent with the previous 20. **Clear chat** deletes
+the conversation and stops an answer in progress. **More detail** and **Less
+detail** create a new summary, which starts with an empty chat. Summaries saved
+without source text are discussed from the summary alone.
+
+Chat uses the summarizer's model, key and time limits. Every question sends the
+whole source again, so asking about a long source costs about as much input as
+summarizing it. Each answer shows its cost when the provider reports one.
+
+```bash
+# ask a question, then poll until "pending" is null (or its status is "error")
+curl -X POST 'http://127.0.0.1:8000/api/history/<id>/chat' \
+     -H 'Content-Type: application/json' -d '{"message": "What is the main evidence?"}'
+curl 'http://127.0.0.1:8000/api/history/<id>/chat'
+# clear the conversation
+curl -X DELETE 'http://127.0.0.1:8000/api/history/<id>/chat'
+```
+
 ## Chrome extension
 
 A small Manifest V3 Chrome extension lives in `chrome-extension/`. With the web

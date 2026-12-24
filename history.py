@@ -18,6 +18,7 @@ import youtube_transcript
 MAX_ENTRIES = 100
 MAX_TAGS = 20
 MAX_TAG_LENGTH = 40
+MAX_CHAT_MESSAGES = 200
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _lock = threading.Lock()
 
@@ -52,6 +53,16 @@ def _entry_tags(entry: dict[str, Any]) -> list[str]:
     """The tags stored on an entry, ignoring anything malformed in the file."""
     tags = entry.get("tags")
     return [tag for tag in tags if isinstance(tag, str) and tag] if isinstance(tags, list) else []
+
+
+def _entry_chat(entry: dict[str, Any]) -> list[dict[str, Any]]:
+    """The chat messages stored on an entry, ignoring anything malformed in the file."""
+    messages = entry.get("chat")
+    return [
+        message for message in messages
+        if isinstance(message, dict) and message.get("role") in ("user", "assistant")
+        and isinstance(message.get("content"), str) and message["content"]
+    ] if isinstance(messages, list) else []
 
 
 def existing_tags() -> list[str]:
@@ -330,6 +341,7 @@ def get(entry_id: str) -> dict[str, Any] | None:
         youtube_transcript.apply_summary_title(result, title)
     result["starred"] = bool(result.get("starred"))
     result["tags"] = _entry_tags(result)
+    result["chat"] = _entry_chat(result)
     return result
 
 
@@ -359,6 +371,44 @@ def set_tags(entry_id: str, tags: Any) -> dict[str, Any] | None:
                 _write(entries)
                 return {"id": entry_id, "tags": value}
     return None
+
+
+def chat(entry_id: str) -> list[dict[str, Any]] | None:
+    """Return the saved conversation about a summary, oldest message first."""
+    with _lock:
+        entries = _read()
+    entry = next((item for item in entries if item.get("id") == entry_id), None)
+    return None if entry is None else _entry_chat(entry)
+
+
+def append_chat(entry_id: str, question: str, answer: str,
+                cost_usd: float | None = None) -> bool:
+    """Save a question with its answer, dropping the oldest past the limit."""
+    created_at = _now()
+    reply: dict[str, Any] = {"role": "assistant", "content": answer, "created_at": created_at}
+    if (cost := _finite_nonneg(cost_usd)) is not None:
+        reply["cost_usd"] = cost
+    with _lock:
+        entries = _read()
+        for entry in entries:
+            if entry.get("id") == entry_id:
+                messages = _entry_chat(entry) + [
+                    {"role": "user", "content": question, "created_at": created_at}, reply]
+                entry["chat"] = messages[-MAX_CHAT_MESSAGES:]
+                _write(entries)
+                return True
+    return False
+
+
+def clear_chat(entry_id: str) -> bool:
+    with _lock:
+        entries = _read()
+        for entry in entries:
+            if entry.get("id") == entry_id:
+                if entry.pop("chat", None) is not None:
+                    _write(entries)
+                return True
+    return False
 
 
 def delete(entry_id: str) -> bool:

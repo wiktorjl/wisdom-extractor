@@ -225,6 +225,7 @@ class AuthServerTests(unittest.TestCase):
         for method, path in (("GET", "/wisdom/api/history"), ("GET", "/api/config"),
                              ("DELETE", "/wisdom/api/history/x"),
                              ("POST", "/wisdom/api/history/x/tags"),
+                             ("POST", "/wisdom/api/history/x/chat"),
                              ("GET", "/wisdom/extension/download")):
             with self.subTest(path=path):
                 status, _, body = self.request(method, path)

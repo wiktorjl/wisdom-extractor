@@ -33,6 +33,7 @@ from uuid import uuid4
 import zipfile
 
 import app_version
+import chat
 import history
 import jev
 import youtube_transcript
@@ -2051,6 +2052,40 @@ PAGE = r"""<!doctype html>
     border-top: 1px solid var(--border); flex-wrap: wrap;
   }
 
+  /* Chat */
+  .chat {
+    margin-top: 20px; background: var(--surface); border: 1px solid var(--border);
+    border-radius: 20px; padding: clamp(18px, 2.6vw, 26px) clamp(22px, 3vw, 34px);
+    box-shadow: var(--shadow), inset 0 1px 0 var(--surface-highlight);
+  }
+  .chat-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; }
+  .chat-head h3 { margin: 0; font-size: 17px; font-weight: 650; letter-spacing: -.015em; color: var(--ink); }
+  .chat-clear { flex: none; white-space: nowrap; padding: 5px 11px; font-size: 12.5px; border-radius: 9px; }
+  .chat-hint { margin: 4px 0 0; color: var(--muted); font-size: 13px; line-height: 1.55; }
+  .chat-log { margin-top: 16px; max-height: 60vh; overflow-y: auto; overscroll-behavior: contain; }
+  .chat-log:focus-visible { outline: 2px solid var(--accent-border); outline-offset: 4px; border-radius: 8px; }
+  .chat-msg {
+    width: fit-content; max-width: min(68ch, 100%); margin: 0 0 14px;
+    font-size: 15px; line-height: 1.68; color: var(--ink);
+    white-space: pre-wrap; overflow-wrap: anywhere;
+  }
+  .chat-msg.user {
+    max-width: 85%; margin-left: auto; padding: 8px 14px; border-radius: 14px 14px 4px 14px;
+    background: var(--accent-soft); border: 1px solid var(--accent-border);
+  }
+  .chat-msg.waiting { color: var(--muted); animation: pulse 1.4s ease-in-out infinite; }
+  .chat-cost { display: block; margin-top: 3px; color: var(--muted); font: 500 11px/1.4 var(--font-mono); }
+  .chat .error { margin: 0 0 12px; }
+  .chat .retry { margin: 0 0 14px; }
+  .chat-form { display: flex; align-items: flex-end; gap: 10px; margin-top: 14px; }
+  .chat-form .editor-wrap { flex: 1; min-width: 0; }
+  .chat-form .chat-input {
+    min-height: 44px; max-height: 180px; padding: 10px 14px; resize: none;
+    font-size: 15px; line-height: 1.5;
+  }
+  .chat-form .chat-input:focus-visible { outline: 0; }  /* .editor-wrap shows the focus ring */
+  .chat-form .primary { height: 46px; flex: none; }
+
   .overlay { position: fixed; inset: 0; z-index: 35; background: var(--overlay); backdrop-filter: blur(3px); }
 
   @media (max-width: 860px) {
@@ -2064,7 +2099,7 @@ PAGE = r"""<!doctype html>
     .menu-btn { display: inline-grid; }
     .topbar { padding: 10px 16px; }
     .content { padding: 24px 16px 56px; }
-    .compose, .summary-card, .loading { padding: 18px; border-radius: 16px; }
+    .compose, .summary-card, .loading, .chat { padding: 18px; border-radius: 16px; }
     textarea { min-height: 240px; }
   }
   @media (hover: none) { .hi-star, .hi-del { opacity: .72; } }
@@ -2224,6 +2259,25 @@ PAGE = r"""<!doctype html>
             <button class="ghost" id="again" type="button">New summary</button>
           </div>
         </article>
+        <section class="chat" id="chat" aria-labelledby="chat-heading">
+          <div class="chat-head">
+            <h3 id="chat-heading">Chat about this summary</h3>
+            <button class="ghost chat-clear" id="chat-clear" type="button" hidden>Clear chat</button>
+          </div>
+          <p class="chat-hint" id="chat-hint"></p>
+          <div class="chat-log" id="chat-log" role="log" aria-label="Conversation" tabindex="0" hidden>
+            <div id="chat-messages"></div>
+            <div id="chat-pending"></div>
+          </div>
+          <div class="error" id="chat-error" role="alert"></div>
+          <button class="ghost retry" id="chat-retry" type="button" hidden>Try again</button>
+          <form class="chat-form" id="chat-form">
+            <div class="editor-wrap">
+              <textarea class="chat-input" id="chat-input" rows="1" maxlength="__CHAT_MAX_CHARS__" placeholder="Ask a question…" aria-label="Ask a question about this summary" enterkeyhint="send"></textarea>
+            </div>
+            <button class="primary" id="chat-send" type="submit">Ask</button>
+          </form>
+        </section>
       </section>
     </div>
   </main>
@@ -2251,6 +2305,9 @@ PAGE = r"""<!doctype html>
   var DEFAULT_ESTIMATE_SECONDS = 30;
   var timing = { average_seconds: DEFAULT_ESTIMATE_SECONDS, samples: 0, by_genre: {} };
   var currentGenre = null;
+  var chatToken = 0;
+  var chatTimer = null;
+  var chatSignature = "";
   var HISTORY_GROUPS = ["Today", "Yesterday", "This week", "Last week", "Past 30 days", "Older"];
   var DETAIL_LABELS = { brief: "Brief", detailed: "Detailed" };
   // Keep in step with history.MAX_TAG_LENGTH and history.MAX_TAGS.
@@ -2411,6 +2468,7 @@ PAGE = r"""<!doctype html>
       timing = cfg.timing || timing;
       if (!timing.average_seconds) timing.average_seconds = DEFAULT_ESTIMATE_SECONDS;
       modelReady = !!s.available;
+      updateChatForm();
       setModelStatus(
         modelReady,
         modelReady ? "Model ready" : "Model not configured",
@@ -2876,6 +2934,7 @@ PAGE = r"""<!doctype html>
     updateStarButton();
     if (current.id !== previousId) $("tag-input").value = "";
     renderTagEditor();
+    openChat(current.id !== previousId);
     var summary = data.summary || {};
     var verification = data.verification || null;
     var checks = data.checks || (verification && verification.checks) || {};
@@ -2986,6 +3045,163 @@ PAGE = r"""<!doctype html>
       if (section.heading) block.appendChild(el("h3", "", section.heading));
       block.appendChild(el("p", "", section.body || ""));
       host.appendChild(block);
+    });
+  }
+
+  // -- chat --
+
+  // Starts showing the open summary's conversation, resuming an unfinished answer.
+  function openChat(changed) {
+    chatToken += 1;
+    if (changed) {
+      $("chat-input").value = "";
+      sizeChatInput();
+    }
+    $("chat").hidden = !current.id;
+    chatSignature = "";
+    applyChat(current.id, chatToken, current.chat || { messages: [], pending: null, has_source: true });
+  }
+
+  function chatIsCurrent(id, token) {
+    return token === chatToken && !!current && current.id === id;
+  }
+
+  function chatBusy() {
+    var pending = current && current.chat && current.chat.pending;
+    return !!pending && pending.status === "running";
+  }
+
+  function updateChatForm() {
+    $("chat-send").disabled = !modelReady || chatBusy() || !$("chat-input").value.trim();
+  }
+
+  function sizeChatInput() {
+    var input = $("chat-input");
+    input.style.height = "auto";
+    if (input.scrollHeight) input.style.height = Math.min(input.scrollHeight, 180) + "px";
+  }
+
+  function chatBubble(role, text, cost) {
+    var bubble = el("div", "chat-msg " + role, text);
+    if (typeof cost === "number") bubble.appendChild(el("span", "chat-cost", money(cost)));
+    return bubble;
+  }
+
+  function showChatError(message, retry) {
+    $("chat-error").textContent = message || "";
+    $("chat-error").style.display = message ? "block" : "none";
+    $("chat-retry").hidden = !retry;
+    $("chat-retry").onclick = retry || null;
+  }
+
+  function applyChat(id, token, state) {
+    if (!chatIsCurrent(id, token)) return;
+    clearTimeout(chatTimer);
+    current.chat = state;
+    var messages = state.messages || [];
+    var pending = state.pending;
+    var running = !!pending && pending.status === "running";
+    var log = $("chat-log");
+    var wasHidden = log.hidden;
+    // Follow the answer unless the reader scrolled up to an earlier one.
+    var follow = wasHidden || log.scrollHeight - log.scrollTop - log.clientHeight < 60;
+    log.hidden = !messages.length && !pending;
+    log.setAttribute("aria-busy", running ? "true" : "false");
+    $("chat-clear").hidden = log.hidden;
+    $("chat-hint").textContent = state.has_source === false
+      ? "This summary was saved without its source, so answers draw on the summary alone."
+      : "Answers draw on the summary and the full original source.";
+
+    var signature = JSON.stringify(messages);
+    if (signature !== chatSignature) {
+      chatSignature = signature;
+      $("chat-messages").textContent = "";
+      messages.forEach(function (message) {
+        $("chat-messages").appendChild(chatBubble(message.role, message.content, message.cost_usd));
+      });
+      follow = true;
+    }
+    var host = $("chat-pending");
+    host.textContent = "";
+    if (pending) {
+      host.appendChild(chatBubble("user", pending.question));
+      if (running) host.appendChild(chatBubble(pending.draft ? "assistant" : "assistant waiting", pending.draft || "Thinking…"));
+    }
+    showChatError(pending && pending.status === "error" ? pending.error : "",
+      pending && pending.status === "error" ? function () { sendChat(pending.question); } : null);
+    if (follow) log.scrollTop = log.scrollHeight;
+    updateChatForm();
+    if (running) chatTimer = setTimeout(function () { pollChat(id, token); }, pending.draft ? 400 : 700);
+  }
+
+  function chatRequest(id, options) {
+    return fetch("api/history/" + encodeURIComponent(id) + "/chat", options).then(function (r) {
+      return r.json().then(function (data) {
+        if (!r.ok) throw new Error((data && data.error) || r.statusText);
+        return data;
+      });
+    });
+  }
+
+  function pollChat(id, token) {
+    // Reopening the summary resumes the conversation.
+    if (!chatIsCurrent(id, token) || $("result").hidden) return;
+    chatRequest(id).then(function (state) {
+      applyChat(id, token, state);
+    }).catch(function (err) {
+      if (!chatIsCurrent(id, token)) return;
+      showChatError("Could not load the answer: " + err.message, function () {
+        showChatError("");
+        pollChat(id, token);
+      });
+    });
+  }
+
+  function sendChat(question) {
+    if (!current || !current.id || !modelReady || chatBusy()) return false;
+    var id = current.id;
+    var token = ++chatToken;
+    var before = current.chat || { messages: [], has_source: true };
+    var show = function (pending) {
+      applyChat(id, token, { messages: before.messages, has_source: before.has_source, pending: pending });
+    };
+    show({ status: "running", question: question, draft: "" });
+    clearTimeout(chatTimer);  // Nothing to poll for until the server accepts the question.
+    $("chat-log").scrollTop = $("chat-log").scrollHeight;
+    chatRequest(id, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message: question })
+    }).then(function (state) {
+      applyChat(id, token, state);
+    }).catch(function (err) {
+      show({ status: "error", question: question, error: err.message });
+    });
+    return true;
+  }
+
+  function submitChat() {
+    var question = $("chat-input").value.trim();
+    if (!question || !sendChat(question)) return;
+    $("chat-input").value = "";
+    sizeChatInput();
+    updateChatForm();
+    $("chat-input").focus();
+  }
+
+  function clearChat() {
+    if (!current || !current.id || !window.confirm("Clear this chat?")) return;
+    var id = current.id;
+    var hasSource = !current.chat || current.chat.has_source;
+    var token = ++chatToken;
+    clearTimeout(chatTimer);
+    chatRequest(id, { method: "DELETE" }).then(function () {
+      applyChat(id, token, { messages: [], pending: null, has_source: hasSource });
+      if (chatIsCurrent(id, token)) $("chat-input").focus();
+    }).catch(function (err) {
+      if (!chatIsCurrent(id, token)) return;
+      applyChat(id, token, current.chat || { messages: [], pending: null, has_source: hasSource });
+      showChatError("Could not clear the chat: " + err.message);
     });
   }
 
@@ -3329,6 +3545,21 @@ PAGE = r"""<!doctype html>
   $("text").addEventListener("keydown", function (event) {
     if ((event.ctrlKey || event.metaKey) && event.key === "Enter") summarize();
   });
+  $("chat-form").addEventListener("submit", function (event) {
+    event.preventDefault();
+    submitChat();
+  });
+  $("chat-input").addEventListener("input", function () {
+    sizeChatInput();
+    updateChatForm();
+  });
+  $("chat-input").addEventListener("keydown", function (event) {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      submitChat();
+    }
+  });
+  $("chat-clear").addEventListener("click", clearChat);
   $("copy").addEventListener("click", function () {
     if (!current) return;
     copyText(current.markdown || "").then(function () {
@@ -3815,6 +4046,12 @@ def _path_history_action_id(path: str, action: str) -> str | None:
     return _path_item_id(path.removesuffix(suffix), "/api/history/")
 
 
+def _chat_state(entry: dict[str, Any]) -> dict[str, Any] | None:
+    """The conversation as the page needs it, or None if the summary was just deleted."""
+    state = chat.state(entry["id"])
+    return None if state is None else {**state, "has_source": _saved_source(entry) is not None}
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "WisdomExtractorUI"
     client_factory = staticmethod(summarize_article.client_from_env)
@@ -3840,6 +4077,7 @@ class Handler(BaseHTTPRequestHandler):
         return (page
                 .replace("__BASE_HREF__", html.escape(self.base_path, quote=True))
                 .replace("__BRAND_MARK__", BRAND_MARK_SVG)
+                .replace("__CHAT_MAX_CHARS__", str(chat.MAX_QUESTION_CHARS))
                 .replace("__SIDEBAR_SIGNOUT__", SIDEBAR_SIGNOUT if signed_in else "")
                 .replace("__NAV_SIGNOUT__", NAV_SIGNOUT if signed_in else "")
                 .replace("__DEPLOYED_AT__", html.escape(self.deployed_at))
@@ -4140,10 +4378,19 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(404, {"error": "Summary not found."})
             else:
                 entry["redo_options"] = _redo_options(entry)
+                if (entry.get("status") or "done") == "done":
+                    entry["chat"] = _chat_state(entry)
                 source = entry.pop("source_payload", None)
                 if entry.get("status") == "error":
                     entry["can_retry"] = bool(source)
                 self._json(200, entry)
+        elif (chat_id := _path_history_action_id(path, "chat")) is not None:
+            entry = history.get(chat_id)
+            state = _chat_state(entry) if entry else None
+            if state is None:
+                self._json(404, {"error": "Summary not found."})
+            else:
+                self._json(200, state)
         elif (job_id := _path_item_id(path, "/api/jobs/")) is not None:
             with _jobs_lock:
                 job = _jobs.get(job_id)
@@ -4185,7 +4432,18 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(403, {"error": str(exc)})
                 return
             if history.delete(entry_id):
+                chat.discard(entry_id)
                 self._json(200, {"deleted": entry_id})
+            else:
+                self._json(404, {"error": "Summary not found."})
+        elif (chat_id := _path_history_action_id(path, "chat")) is not None:
+            try:
+                self._check_origin(allow_extension=False, require_json=False)
+            except PermissionError as exc:
+                self._json(403, {"error": str(exc)})
+                return
+            if chat.clear(chat_id):
+                self._json(200, {"cleared": chat_id})
             else:
                 self._json(404, {"error": "Summary not found."})
         else:
@@ -4234,6 +4492,32 @@ class Handler(BaseHTTPRequestHandler):
             payload["tags"] = entry["tags"]
         return payload
 
+    def _ask(self, entry_id: str, request: Any) -> None:
+        """Start answering a question about a finished summary."""
+        if not isinstance(request, dict):
+            raise ValueError("Request body must be a JSON object.")
+        question = chat.clean_question(request.get("message"))
+        if _pending_entry(entry_id) is not None:
+            self._json(409, {"error": "Wait for the summary to finish before asking about it."})
+            return
+        entry = history.get(entry_id)
+        if entry is None:
+            self._json(404, {"error": "Summary not found."})
+            return
+        if (entry.get("status") or "done") != "done":
+            self._json(409, {"error": "Only finished summaries can be discussed."})
+            return
+        try:
+            chat.start(entry, _saved_source(entry), question, self.client_factory(), _job_timeout())
+        except chat.ChatBusyError as exc:
+            self._json(409, {"error": str(exc)})
+            return
+        state = _chat_state(entry)
+        if state is None:
+            self._json(404, {"error": "Summary not found."})
+        else:
+            self._json(202, state)
+
     def do_POST(self) -> None:  # noqa: N802
         path = self.path.split("?", 1)[0]
         if path == "/login":
@@ -4251,7 +4535,8 @@ class Handler(BaseHTTPRequestHandler):
         tags_id = _path_history_action_id(path, "tags")
         redo_id = _path_history_action_id(path, "redo")
         retry_id = _path_history_action_id(path, "retry")
-        if not (star_id or tags_id or redo_id or retry_id or path == "/api/summarize"):
+        chat_id = _path_history_action_id(path, "chat")
+        if not (star_id or tags_id or redo_id or retry_id or chat_id or path == "/api/summarize"):
             self._json(404, {"error": "Not found."})
             return
         try:
@@ -4279,6 +4564,10 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(404, {"error": "Summary not found."})
                 else:
                     self._json(200, updated)
+                return
+            if chat_id is not None:
+                self._check_origin(allow_extension=False, require_json=True)
+                self._ask(chat_id, self._read_payload())
                 return
             if path == "/api/summarize":
                 self._check_origin(allow_extension=True, require_json=True)

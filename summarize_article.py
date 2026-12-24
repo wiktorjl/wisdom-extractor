@@ -254,13 +254,17 @@ class ChatClient:
             return dict(self.usage)
 
     def complete(self, system: str, user: str,
-                 on_text: Callable[[str], None] | None = None) -> str:
-        """Return the reply. With ``on_text``, stream it and pass the text so far."""
+                 on_text: Callable[[str], None] | None = None,
+                 earlier: Sequence[dict[str, str]] = ()) -> str:
+        """Return the reply. With ``on_text``, stream it and pass the text so far.
+
+        ``earlier`` holds the conversation's previous messages, oldest first.
+        """
         last: SummarizerError | None = None
         attempt = 0
         while attempt <= self.retries:
             try:
-                return self._complete_once(system, user, on_text)
+                return self._complete_once(system, user, on_text, earlier)
             except SummarizerError as exc:
                 last = exc
                 if getattr(exc, "reasoning_rejected", False):
@@ -274,11 +278,13 @@ class ChatClient:
             attempt += 1
         raise last or SummarizerError("The LLM API call failed.")
 
-    def _body(self, system: str, user: str, stream: bool) -> bytes:
+    def _body(self, system: str, user: str, stream: bool,
+              earlier: Sequence[dict[str, str]] = ()) -> bytes:
         body: dict[str, Any] = {
             "model": self.model,
             "temperature": 0.2,
-            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+            "messages": [{"role": "system", "content": system}, *earlier,
+                         {"role": "user", "content": user}],
         }
         if self.reasoning:
             body["reasoning"] = {"effort": self.reasoning}
@@ -318,10 +324,11 @@ class ChatClient:
         return {"choices": [{"message": {"content": "".join(parts)}}], "usage": usage}
 
     def _complete_once(self, system: str, user: str,
-                       on_text: Callable[[str], None] | None = None) -> str:
+                       on_text: Callable[[str], None] | None = None,
+                       earlier: Sequence[dict[str, str]] = ()) -> str:
         request = urllib.request.Request(
             self.base_url + "/chat/completions",
-            data=self._body(system, user, on_text is not None),
+            data=self._body(system, user, on_text is not None, earlier),
             headers={
                 "Content-Type": "application/json",
                 "Authorization": f"Bearer {self.api_key}",
