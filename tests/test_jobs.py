@@ -167,7 +167,15 @@ class JobEndingTests(ServerCase):
     def blocked(self):
         """A pipeline that waits until the test ends."""
         release = threading.Event()
-        self.addCleanup(release.set)
+
+        def finish_pending():
+            running = list(jobs._pending_jobs())
+            release.set()
+            deadline = time.monotonic() + 5.0
+            while any(job.is_pending() for job in running) and time.monotonic() < deadline:
+                time.sleep(0.005)
+
+        self.addCleanup(finish_pending)
 
         def wait(payload, *_args, **_kwargs):
             release.wait(10)
@@ -310,7 +318,7 @@ class HttpTests(ServerCase):
         self.assertIsNone(response.headers["Content-Encoding"])
 
     def test_pages_have_a_policy_and_no_placeholders(self):
-        for path in ("/", "/types", "/extension"):
+        for path in ("/", "/types", "/extension", "/settings"):
             with self.subTest(path=path):
                 response, body = self.request("GET", path)
                 self.assertIn("script-src 'self' 'sha256-", response.headers["Content-Security-Policy"])
