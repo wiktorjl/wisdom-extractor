@@ -3,7 +3,8 @@
  *
  * Clicking the toolbar icon reads the active tab, sends the page text to the
  * Wisdom Extractor server, and confirms the send with a toast and a toolbar
- * badge. It never navigates or redirects the tab.
+ * badge. It never navigates or redirects the tab. When only the Options page
+ * can fix a problem (sign-in, server access), it opens that page.
  */
 
 // The server URL: an origin plus an optional path prefix, such as
@@ -13,6 +14,8 @@ const STORAGE_KEY = "serverOrigin";
 // A sign-in token from the server's /api/login, and the server URL it is for.
 const TOKEN_KEY = "authToken";
 const TOKEN_SERVER_KEY = "authServer";
+// Tells the Options page why it was opened.
+const NOTICE_KEY = "optionsNotice";
 const REQUEST_TIMEOUT_MS = 30_000;
 const BADGE_MS = 6_000;
 const BADGE_ERROR_MS = 9_000;
@@ -47,6 +50,7 @@ async function sendPage(tab) {
 
   inFlight.add(tab.id);
   try {
+    await setTitle(tab.id, "");
     await setBadge("…", "#b85c38");
     const video = isYouTubeVideo(tab.url);
     await showToast(
@@ -83,9 +87,15 @@ async function sendPage(tab) {
     scheduleBadgeClear(BADGE_MS);
     return result;
   } catch (error) {
+    const message = describeError(error);
     await setBadge("!", "#9a3d22");
-    await showToast(tab.id, describeError(error), "error");
+    // The toast cannot appear on every page, so the icon's tooltip has the reason too.
+    await setTitle(tab.id, message);
+    await showToast(tab.id, message, "error");
     scheduleBadgeClear(BADGE_ERROR_MS);
+    if (error && error.optionsNotice) {
+      await openOptions(error.optionsNotice);
+    }
   } finally {
     inFlight.delete(tab.id);
   }
@@ -137,6 +147,27 @@ async function readYouTubeTranscript(tabId) {
   return result;
 }
 
+/** An error that the reader fixes on the Options page: "access" or "sign-in". */
+function optionsError(notice, message) {
+  const error = new Error(message);
+  error.optionsNotice = notice;
+  return error;
+}
+
+/** Chrome shows the Options tab that is already open, if there is one. */
+async function openOptions(notice) {
+  try {
+    await chrome.storage.session.set({ [NOTICE_KEY]: notice });
+  } catch (_) {
+    // The page still opens, without the explanation.
+  }
+  try {
+    await chrome.runtime.openOptionsPage();
+  } catch (_) {
+    // The toast and the tooltip name the Options page.
+  }
+}
+
 async function postSummary(body) {
   const origin = await getServerOrigin();
   let granted = false;
@@ -146,7 +177,8 @@ async function postSummary(body) {
     granted = false;
   }
   if (!granted) {
-    throw new Error(
+    throw optionsError(
+      "access",
       `The extension is not allowed to reach ${origin}. ` +
       "Open the extension's Options page and save the server address.",
     );
@@ -177,22 +209,54 @@ async function postSummary(body) {
     }
 
     if (response.status === 401) {
-      throw new Error(
+      throw optionsError(
+        "sign-in",
         "Wisdom Extractor needs you to sign in. Open the extension's Options page " +
         "and enter your username and password.",
       );
     }
     if (!response.ok) {
-      throw new Error(
-        (data && data.error) || `The web server returned HTTP ${response.status}.`,
-      );
+      throw new Error(serverError(response.status, data));
     }
     if (!data || !data.job_id) {
-      throw new Error("The web server did not return a summary job.");
+      throw new Error(
+        `The server at ${origin} did not answer like Wisdom Extractor. ` +
+        "Check the server address in the extension's Options page.",
+      );
     }
     return data;
   } finally {
     clearTimeout(timeout);
+  }
+}
+
+/** The server's own message, or a plain sentence when a proxy answered instead. */
+function serverError(status, data) {
+  if (data && typeof data.error === "string" && data.error.trim()) {
+    return data.error.trim();
+  }
+  if (status === 413) {
+    return "This page is too long for the server to accept.";
+  }
+  if (status === 429) {
+    return "The server is busy. Wait a minute, then try again.";
+  }
+  if (status === 502 || status === 503 || status === 504) {
+    return "Wisdom Extractor is not running right now. Wait a minute, then try again.";
+  }
+  return `The server could not take this page (HTTP ${status}). Try again, or check the server ` +
+    "address in the extension's Options page.";
+}
+
+/** Set the toolbar icon's tooltip for one tab; an empty message restores the default. */
+async function setTitle(tabId, message) {
+  const title = message
+    ? `Wisdom Extractor: ${message}`
+    : chrome.runtime.getManifest().action.default_title;
+  try {
+    await chrome.action.setTitle({ tabId, title });
+  } catch (_) {
+    // The tab was closed.
   }
 }
 
@@ -265,7 +329,8 @@ function truncate(value, limit) {
   if (!value || value.length <= limit) {
     return value;
   }
-  return `${value.slice(0, limit - 1)}…`;
+  // Do not leave half of an emoji or other surrogate pair at the cut.
+  return `${value.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/, "")}…`;
 }
 
 function describeError(error) {
@@ -278,12 +343,9 @@ function describeError(error) {
     return "Could not reach Wisdom Extractor. Check the server address in the extension's " +
       "Options page and make sure the web server is running.";
   }
-  if (/missing host permission/i.test(raw)) {
-    return "The extension is not allowed to reach the server. Open the extension's Options " +
-      "page and save the server address.";
-  }
-  if (/cannot access|extensions gallery|chrome:\/\//i.test(raw)) {
-    return "Chrome does not allow the extension to read this page.";
+  // executeScript's refusals; the server's own access is checked before sending.
+  if (/cannot access|cannot be scripted|missing host permission|chrome:\/\//i.test(raw)) {
+    return "Chrome does not allow extensions to read this page.";
   }
   return raw;
 }
@@ -850,8 +912,7 @@ function renderToast(message, tone) {
 
   const shadow = host.attachShadow({ mode: "open" });
   const toast = document.createElement("div");
-  toast.setAttribute("role", "status");
-  toast.setAttribute("aria-live", "polite");
+  toast.setAttribute("role", tone === "error" ? "alert" : "status");
 
   const palettes = {
     pending: {
@@ -913,7 +974,8 @@ function renderToast(message, tone) {
   shadow.append(toast);
   document.documentElement.appendChild(host);
 
-  if (typeof toast.animate === "function") {
+  if (typeof toast.animate === "function" &&
+      !matchMedia("(prefers-reduced-motion: reduce)").matches) {
     toast.animate(
       [
         { opacity: 0, transform: "translateY(8px)" },
@@ -923,10 +985,12 @@ function renderToast(message, tone) {
     );
   }
 
-  const lifetime = tone === "error" ? 10_000 : 5_500;
+  // The result's toast replaces a pending one. The limit only matters if the
+  // extension stops before it can report; reading a video can take over a minute.
+  const lifetimes = { pending: 150_000, success: 5_500, error: 10_000 };
   setTimeout(() => {
     host.remove();
-  }, lifetime);
+  }, lifetimes[tone] || lifetimes.success);
 }
 
 async function showToast(tabId, message, tone) {
@@ -938,6 +1002,6 @@ async function showToast(tabId, message, tone) {
     });
   } catch (_) {
     // Some tabs cannot be scripted (chrome://, the Web Store, PDF viewers).
-    // The toolbar badge still reports the result.
+    // The toolbar badge and tooltip still report the result.
   }
 }

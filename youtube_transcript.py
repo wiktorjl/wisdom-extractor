@@ -10,10 +10,11 @@ module validates them and lays them out as lines of prose for the summarizer.
 from __future__ import annotations
 
 import html
-import math
 import re
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
+
+from values import finite_nonneg
 
 MAX_CUES = 50_000
 MAX_CUE_CHARS = 2_000
@@ -31,7 +32,8 @@ _VIDEO_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
 _YOUTUBE_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"}
 _PATH_PREFIXES = ("shorts", "live", "embed", "v")
 # Cues that only describe sound: [Music], [Applause], (laughs), ♪ ♪.
-_SOUND_ONLY = re.compile(r"^(?:\s*(?:\[[^\]]{1,40}\]|\([^)]{1,40}\)|[♪♫]+)\s*)+$")
+# Each character can match in only one way, so a long row of notes stays fast.
+_SOUND_ONLY = re.compile(r"^(?:\[[^\]]{1,40}\]|\([^)]{1,40}\)|[♪♫\s])+$")
 # Sound tags that automatic captions put inside speech: "it [music] is".
 _INLINE_SOUND = re.compile(
     r"\[(?:music|applause|laughter|laughs|laughing|cheering|cheers|inaudible|silence|"
@@ -72,9 +74,10 @@ def video_id_from_url(url: str | None) -> str | None:
 
 
 def _number(value: Any, name: str, index: int) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+    number = finite_nonneg(value)
+    if number is None:
         raise TranscriptError(f"Cue {index + 1} has an invalid {name}.")
-    return float(value)
+    return number
 
 
 def _meta(raw: dict[str, Any], key: str) -> str | None:
@@ -213,10 +216,9 @@ def build_source(raw: Any) -> dict[str, Any]:
     published = _meta(raw, "published")
     duration = raw.get("duration_seconds")
     if duration is not None:
-        if isinstance(duration, bool) or not isinstance(duration, (int, float)) \
-                or not math.isfinite(duration) or duration < 0:
+        duration = finite_nonneg(duration)
+        if duration is None:
             raise TranscriptError("youtube.duration_seconds must be a non-negative number.")
-        duration = float(duration)
 
     cues = normalize_cues(raw.get("cues"))
     text = transcript_text(cues)

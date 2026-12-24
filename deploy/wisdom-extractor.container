@@ -1,8 +1,8 @@
 # Podman Quadlet unit for Wisdom Extractor. Setup, Tailscale Serve, automatic
 # updates and removal are described in docs/deployment.md.
 #
-# Serves http://127.0.0.1:4000/wisdom/ on this host only; expose it with
-#   sudo tailscale serve --bg --https=443 --set-path=/wisdom http://127.0.0.1:4000
+# Serves http://127.0.0.1:4000/ on this host only; expose it on its own HTTPS port with
+#   sudo tailscale serve --bg --https=8443 http://127.0.0.1:4000
 
 [Unit]
 Description=Wisdom Extractor web UI
@@ -19,8 +19,9 @@ PublishPort=127.0.0.1:4000:4000
 Volume=wisdom-extractor-data:/data
 # API keys plus WISDOM_USERNAME and WISDOM_PASSWORD; see docs/deployment.md.
 EnvironmentFile=%h/.config/wisdom-extractor/wisdom.env
-# The path Tailscale Serve mounts the app at. Use / for a dedicated hostname or port.
-Environment=WISDOM_BASE_PATH=/wisdom/
+# / for a dedicated HTTPS port or hostname. To share a hostname and port with
+# another app, set the path Tailscale Serve mounts this one at, such as /wisdom/.
+Environment=WISDOM_BASE_PATH=/
 # Only Tailscale Serve can reach the published port, so trust its forwarded headers.
 Environment=WISDOM_TRUST_PROXY=1
 ReadOnly=true
@@ -29,6 +30,8 @@ DropCapability=ALL
 NoNewPrivileges=true
 # StopTimeout= needs Podman 5; this form also works on 4.x.
 PodmanArgs=--stop-timeout=15
+# Memory= and PidsLimit= need a newer Podman too, and an unknown key stops the unit.
+PodmanArgs=--memory=512m --pids-limit=256
 HealthCmd=python -c "import sys, urllib.request; urllib.request.urlopen(sys.argv[1], timeout=3).close()" http://127.0.0.1:4000/healthz
 HealthInterval=30s
 HealthTimeout=5s

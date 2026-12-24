@@ -12,6 +12,8 @@ RUN useradd --create-home --uid 1000 app \
 
 WORKDIR /app
 COPY *.py ./
+COPY static ./static
+COPY templates ./templates
 COPY chrome-extension ./chrome-extension
 
 USER app

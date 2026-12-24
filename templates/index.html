@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="en">
+<head>
+<base href="__BASE_HREF__">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wisdom Extractor</title>
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<script>
+__THEME_BOOT__
+</script>
+<link rel="stylesheet" href="theme.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar" id="sidebar" aria-label="History and navigation">
+    <div class="sidebar-brand">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">__BRAND_MARK__</div>
+        <div>
+          <h1 class="brand-name">Wisdom Extractor</h1>
+          <p class="brand-sub">Article summaries</p>
+        </div>
+      </div>
+      <button class="menu-btn" id="close-menu" type="button" aria-label="Close history">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+
+    <button class="primary new-btn" id="new" type="button">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+      <span>New summary</span>
+    </button>
+
+    <div class="history-head">
+      <div class="history-head-left">
+        <span>History</span>
+        <span class="history-count" id="history-count"></span>
+      </div>
+      <button class="star-filter" id="filter-starred" type="button" aria-pressed="false" aria-label="Starred only" title="Show starred summaries only">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+        <span id="starred-count">Starred</span>
+      </button>
+    </div>
+    <p class="history-usage" id="history-usage" hidden></p>
+    <div class="history-search-wrap" id="history-search-wrap" hidden>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+      <input class="history-search" id="history-search" type="search" placeholder="Filter history or #tag…" aria-label="Filter history; start a word with # to match a tag" autocomplete="off">
+    </div>
+    <div class="tag-filter" id="tag-filter" role="group" aria-label="Filter history by tag" hidden></div>
+    <div class="history-list" id="history-list"></div>
+
+    <nav class="sidebar-nav" aria-label="Workspace links">
+      <a class="nav-link" href="types">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+        <span>Summary types</span>
+        <svg class="nav-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+      </a>
+      <a class="nav-link" href="extension">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5"/><path d="M12 8.5h7.8M9 13.7L5.1 7M15 13.7L11.2 20.5"/></svg>
+        <span>Chrome extension</span>
+        <svg class="nav-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+      </a>
+      __SIDEBAR_SIGNOUT__
+    </nav>
+
+    <div class="sidebar-foot" id="model-status">
+      <span class="status-dot" aria-hidden="true"></span>
+      <span class="status-copy"><strong>Checking model…</strong><span class="status-model">Connecting</span></span>
+    </div>
+    <footer class="deployment-info">Version __APP_VERSION__<br>Deployed __DEPLOYED_AT__</footer>
+  </aside>
+  <div class="overlay" id="overlay" hidden></div>
+
+  <main class="main" id="main">
+    <div class="main-top">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="menu-btn" id="menu" type="button" aria-label="Open history" aria-expanded="false" aria-controls="sidebar">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+          </button>
+          <div class="topbar-title" id="topbar-title">New summary</div>
+        </div>
+        <div data-theme-picker></div>
+      </header>
+      <div class="session-banner" id="session-banner" role="alert" hidden>
+        <span>Your session has ended.</span>
+        <a href="login" target="_blank" rel="noopener">Sign in</a>
+      </div>
+    </div>
+
+    <div class="content" id="content">
+      <section id="compose">
+        <p class="eyebrow">AI reading room</p>
+        <h2 class="display" id="compose-title" tabindex="-1">Turn an article into wisdom.</h2>
+        <p class="lede">Paste an article. The model identifies what kind of piece it is, then writes a structured summary using the technique that fits. You can also choose the template yourself.</p>
+        <div class="compose">
+          <div class="editor-wrap">
+            <label class="sr-only" for="text">Article text</label>
+            <textarea id="text" data-max-chars="__MAX_SOURCE_CHARS__" placeholder="Paste an article or copied webpage here…" aria-describedby="count" spellcheck="false" autocomplete="off"></textarea>
+            <div class="editor-foot">
+              <span id="count">0 words</span>
+              <span class="hint"><kbd>⌘</kbd> / <kbd>Ctrl</kbd> + <kbd>Enter</kbd></span>
+            </div>
+          </div>
+          <div class="actions">
+            <div class="template-field">
+              <label for="template">Template</label>
+              <span class="select-wrap">
+                <select class="ghost" id="template" aria-describedby="template-hint" autocomplete="off">
+                  <option value="auto">Auto-detect</option>
+                  __TEMPLATE_OPTIONS__
+                </select>
+              </span>
+            </div>
+            <p class="template-hint" id="template-hint">Picks the type that fits the article.</p>
+            <button class="primary" id="summarize" type="button">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2 4.5L18.5 9.5 14 11.5 12 16l-2-4.5-4.5-2L10 7.5 12 3z"/></svg>
+              <span>Summarize</span>
+            </button>
+            <button class="ghost" id="clear" type="button">Clear</button>
+            <button class="ghost" id="undo-clear" type="button" hidden>Undo</button>
+            <a class="ext-link" href="extension">
+              <span>Summarize pages in Chrome</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 5l7 7-7 7"/></svg>
+            </a>
+          </div>
+          <div class="error" id="error" role="alert"></div>
+          <button class="ghost retry" id="retry" type="button" hidden>Retry</button>
+        </div>
+      </section>
+
+      <section id="failed" class="summary-card" aria-labelledby="failed-title" hidden>
+        <p class="eyebrow">Summary failed</p>
+        <h2 id="failed-title" tabindex="-1"></h2>
+        <p class="meta" id="failed-meta"></p>
+        <div class="error" id="failed-error" role="alert"></div>
+        <p class="failed-hint" id="failed-hint" hidden>The article text was not saved. Start a new summary and paste the article again.</p>
+        <div class="actions" id="failed-actions">
+          <div class="template-field" id="failed-template-field">
+            <label for="failed-template">Template</label>
+            <span class="select-wrap">
+              <select class="ghost" id="failed-template" aria-describedby="failed-template-hint" autocomplete="off">
+                <option value="auto">Auto-detect</option>
+                __TEMPLATE_OPTIONS__
+              </select>
+            </span>
+          </div>
+          <p class="template-hint" id="failed-template-hint"></p>
+          <button class="primary" id="failed-retry" type="button">Retry</button>
+          <button class="ghost" id="failed-new" type="button">New summary</button>
+        </div>
+      </section>
+
+      <section id="loading" class="loading" aria-labelledby="loading-title" hidden>
+        <div class="spinner-wrap" aria-hidden="true">
+          <div class="spinner-glow"></div>
+          <div class="spinner"></div>
+        </div>
+        <h2 id="loading-title" tabindex="-1">Working on it</h2>
+        <p id="stage">Identifying the article type…</p>
+        <div class="progress" id="progress" role="progressbar" aria-label="Estimated progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="progress-bar"></span></div>
+        <div class="loading-stats">
+          <div class="elapsed" id="elapsed">0s</div>
+          <div class="cost" id="cost"></div>
+        </div>
+        <div class="error" id="loading-error" role="alert"></div>
+        <button class="ghost retry" id="loading-retry" type="button" hidden>Check again</button>
+        <div class="draft" id="draft" hidden>
+          <h3 class="draft-title" id="draft-title"></h3>
+          <div class="sections" id="draft-sections"></div>
+        </div>
+      </section>
+
+      <section id="result" class="result" aria-labelledby="result-title" hidden>
+        <article class="summary-card">
+          <div class="summary-head">
+            <div class="summary-top">
+              <p class="eyebrow" id="result-genre"></p>
+              <div class="summary-top-actions">
+                <button class="star-btn" id="star-btn" type="button" aria-pressed="false" title="Star this summary">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+                  <span>Star</span>
+                </button>
+                <span class="badge" id="result-badge"></span>
+              </div>
+            </div>
+            <h2 id="result-title" tabindex="-1"></h2>
+            <p class="meta" id="result-meta"></p>
+            <p class="save-warning" id="save-warning" hidden>This summary could not be saved to History. Copy or download it before you leave this page.</p>
+            <div class="tag-editor" id="tag-editor" role="group" aria-label="Tags" hidden>
+              <input class="tag-input" id="tag-input" type="text" list="tag-suggestions" placeholder="Add tags" aria-label="Add tags, separated by commas" autocomplete="off" spellcheck="false" enterkeyhint="done">
+              <datalist id="tag-suggestions"></datalist>
+              <span class="tag-hint" id="tag-hint" hidden></span>
+            </div>
+            <div class="redo-actions" id="redo-actions" role="group" aria-label="Redo summary" hidden>
+              <button class="ghost" id="more-detail" type="button" hidden>More detail</button>
+              <button class="ghost" id="less-detail" type="button" hidden>Less detail</button>
+              <div class="template-field" id="redo-template-field" hidden>
+                <label for="redo-template">Template</label>
+                <span class="select-wrap">
+                  <select class="ghost" id="redo-template" aria-describedby="redo-hint" autocomplete="off">
+                    <option value="auto">Auto-detect</option>
+                    __TEMPLATE_OPTIONS__
+                  </select>
+                </span>
+                <button class="ghost" id="regenerate" type="button" aria-describedby="redo-hint" disabled>Regenerate</button>
+              </div>
+            </div>
+            <p class="redo-hint" id="redo-hint" hidden></p>
+            <div class="error" id="result-error" role="alert"></div>
+            <button class="ghost retry" id="result-retry" type="button" hidden>Retry</button>
+          </div>
+          <div class="sections" id="result-sections"></div>
+          <details class="why" id="result-why">
+            <summary>Why this technique, and the quote check</summary>
+            <div id="result-details"></div>
+          </details>
+          <div class="result-actions">
+            <button class="primary" id="copy" type="button">Copy summary</button>
+            <button class="ghost" id="download" type="button">Download .md</button>
+            <button class="ghost" id="again" type="button">New summary</button>
+          </div>
+        </article>
+        <section class="chat" id="chat" aria-labelledby="chat-heading">
+          <div class="chat-head">
+            <h3 id="chat-heading">Chat about this summary</h3>
+            <button class="ghost chat-clear" id="chat-clear" type="button" hidden>Clear chat</button>
+          </div>
+          <p class="chat-hint" id="chat-hint"></p>
+          <div class="chat-log" id="chat-log" role="log" aria-live="off" aria-label="Conversation" tabindex="0" hidden>
+            <div id="chat-messages"></div>
+            <div id="chat-pending"></div>
+          </div>
+          <div class="error" id="chat-error" role="alert"></div>
+          <button class="ghost retry" id="chat-retry" type="button" hidden>Try again</button>
+          <form class="chat-form" id="chat-form">
+            <div class="editor-wrap">
+              <textarea class="chat-input" id="chat-input" rows="1" maxlength="__CHAT_MAX_CHARS__" placeholder="Ask a question…" aria-label="Ask a question about this summary" enterkeyhint="send"></textarea>
+            </div>
+            <button class="primary" id="chat-send" type="submit">Ask</button>
+          </form>
+          <div class="chat-level" id="chat-level-row" hidden>
+            <label for="chat-level">Intelligence</label>
+            <span class="select-wrap">
+              <select class="ghost" id="chat-level" aria-describedby="chat-level-hint" autocomplete="off" data-labels="__CHAT_LEVEL_LABELS__"></select>
+            </span>
+            <span id="chat-level-hint"></span>
+          </div>
+        </section>
+      </section>
+    </div>
+  </main>
+</div>
+<div class="notice" id="notice" hidden>
+  <span id="notice-text" role="alert"></span>
+  <button class="ghost" id="notice-action" type="button" hidden></button>
+  <button class="ghost" id="notice-close" type="button">Dismiss</button>
+</div>
+<div class="sr-only" id="status" role="status"></div>
+
+<script src="theme.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

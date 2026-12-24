@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+<base href="__BASE_HREF__">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chrome extension · Wisdom Extractor</title>
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<script>
+__THEME_BOOT__
+</script>
+<link rel="stylesheet" href="theme.css">
+<style>
+  a { color: var(--accent-text); }
+  .page { max-width: 1020px; margin: 0 auto; padding: 38px 24px 76px; }
+  .hero { max-width: 760px; margin-bottom: 34px; }
+  .hero h2 {
+    margin: 0 0 14px;
+    font-size: clamp(32px, 4.5vw, 48px); font-weight: 700; line-height: 1.08;
+    letter-spacing: -.035em; color: var(--ink);
+  }
+  .hero p { margin: 0 0 22px; max-width: 660px; color: var(--ink-soft); font-size: 16px; line-height: 1.65; }
+  .download {
+    padding: 13px 22px; border-radius: 12px; font-size: 14.5px;
+  }
+  .download small {
+    font: 600 11px/1 var(--font-mono); padding: 3px 7px; border-radius: 999px;
+    background: rgba(255, 255, 255, .18);
+  }
+  .origin { margin: 14px 0 0; font-size: 13px; color: var(--muted); }
+  .origin code { font-size: 12px; }
+
+  .panel { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(280px, .75fr); gap: 20px; align-items: start; }
+  .card {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 20px; padding: 26px;
+    box-shadow: var(--shadow), inset 0 1px 0 var(--surface-highlight);
+  }
+  .card h3 {
+    margin: 0 0 18px; font-size: 20px; font-weight: 680; line-height: 1.25;
+    letter-spacing: -.02em; color: var(--ink);
+  }
+  .steps { margin: 0; padding: 0; list-style: none; counter-reset: step; }
+  .steps li {
+    position: relative; counter-increment: step;
+    margin: 0 0 18px; padding-left: 38px; color: var(--ink-soft); line-height: 1.6;
+  }
+  .steps li:last-child { margin-bottom: 0; }
+  .steps li::before {
+    content: counter(step);
+    position: absolute; left: 0; top: 1px;
+    width: 24px; height: 24px; border-radius: 8px;
+    display: grid; place-items: center;
+    background: var(--accent-soft); border: 1px solid var(--accent-border);
+    color: var(--accent-text); font: 650 12px/1 var(--font-mono);
+  }
+  .steps strong { display: block; color: var(--ink); font-size: 14.5px; margin-bottom: 2px; }
+
+  .side h3 { font-size: 19px; }
+  .side ul { margin: 0; padding-left: 18px; color: var(--ink-soft); line-height: 1.6; }
+  .side li { margin: 0 0 11px; }
+  .side li:last-child { margin-bottom: 0; }
+  .side strong { color: var(--ink); }
+  .note {
+    margin: 20px 0 0; padding: 15px 17px; border-radius: 12px;
+    border: 1px solid var(--accent-border); border-left: 3.5px solid var(--accent-text);
+    background: var(--accent-soft);
+    color: var(--ink-soft); font-size: 13.5px; line-height: 1.58;
+  }
+  .fine { margin: 26px 0 0; color: var(--muted); font-size: 12.5px; line-height: 1.65; }
+  .fine code { font-size: 11.5px; }
+  @media (max-width: 760px) {
+    .page { padding: 24px 16px 56px; }
+    .panel { grid-template-columns: 1fr; }
+    .card { padding: 20px; border-radius: 16px; }
+  }
+</style>
+</head>
+<body>
+<header class="subpage-header">
+  <div class="subpage-header-inner">
+    <a class="brand" href="./">
+      <div class="brand-mark" aria-hidden="true">__BRAND_MARK__</div>
+      <div><h1 class="brand-name">Wisdom Extractor</h1><p class="brand-sub">Chrome extension</p></div>
+    </a>
+    <nav class="subpage-nav" aria-label="Primary navigation">
+      <a href="./">Summaries</a>
+      <a href="types">Types</a>
+      <a href="extension" class="active" aria-current="page">Extension</a>
+      __NAV_SIGNOUT__
+    </nav>
+    <div class="subpage-right">
+      <div data-theme-picker></div>
+    </div>
+  </div>
+</header>
+
+<div class="page">
+  <section class="hero">
+    <p class="eyebrow">Read it in place</p>
+    <h2>Summarize the page you're reading.</h2>
+    <p>Click the toolbar icon on any article. The extension reads the active page, sends its text to your
+    Wisdom Extractor server, and confirms the send with a small toast. You stay on the page — nothing redirects.
+    On a YouTube video it sends the transcript, read in your browser, so the server never has to reach YouTube.</p>
+    <a class="primary download" id="download" href="extension/download" download>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
+      <span>Download extension</span>
+      <small>.zip</small>
+    </a>
+    <p class="origin">This download is configured to send pages to
+    <code id="server-origin">__SERVER_ORIGIN__</code>.</p>
+  </section>
+
+  <div class="panel">
+    <section class="card">
+      <h3>Install it</h3>
+      <ol class="steps">
+        <li><strong>Download the zip</strong> (<code>__ARCHIVE_NAME__</code>) using the button above, then unzip it.
+        You should see a folder named <code>wisdom-extractor-chrome</code>.</li>
+        <li><strong>Open Chrome's extension page</strong> at <code>chrome://extensions</code>.</li>
+        <li><strong>Turn on Developer mode</strong> in the top-right corner.</li>
+        <li><strong>Click Load unpacked</strong> and choose the <code>wisdom-extractor-chrome</code> folder.</li>
+        <li><strong>Open the extension's options</strong>: on <code>chrome://extensions</code>, click
+        <strong>Details</strong> on Wisdom Extractor, then <strong>Extension options</strong>. Check the server
+        address (the one you use for the web UI, for example <code>https://orca.example.ts.net/wisdom</code>)
+        and, if the server asks you to sign in, enter your username and password there.</li>
+        <li><strong>Open an article</strong> and click the Wisdom Extractor icon. A toast confirms that the page
+        was sent; the summary appears in the History sidebar when it is ready.</li>
+      </ol>
+    </section>
+
+    <aside class="card side">
+      <h3>What happens when you click</h3>
+      <ul>
+        <li>Reads the active tab only at the moment you click the icon.</li>
+        <li>Sends the page text to <code id="server-origin-detail">__SERVER_ORIGIN__</code>.</li>
+        <li>Shows a confirmation toast and a <strong>✓</strong> badge. It leaves the page where it is, and opens its Options only when you need to sign in or allow access.</li>
+        <li>Shows the request as <strong>Processing</strong> in the web UI's history, then saves the finished summary there.</li>
+      </ul>
+      <div class="note">The web server must be running with an API key configured. On the server, start it with
+      <code>python3 web_ui.py</code> (add <code>--host 0.0.0.0</code> and a username and password for network
+      access), then open
+      <a href="./">the summaries page</a>.</div>
+    </aside>
+  </div>
+
+  <p class="fine">The extension lives in <code>chrome-extension/</code> in this project and has no build step.
+  The zip served here is configured for the address you used to open this page; the source folder
+  defaults to <code>http://127.0.0.1:8000</code>. To change the server address later, open
+  <code>chrome://extensions</code>, click <strong>Details</strong> on Wisdom Extractor, then
+  <strong>Extension options</strong> and enter the address (for example <code>http://orca:8000</code>, or
+  <code>https://orca.example.ts.net/wisdom</code> when the app is served under a path).
+  You can also edit <code>SERVER_ORIGIN</code> in <code>background.js</code> and the matching
+  <code>host_permissions</code> in <code>manifest.json</code>, then reload the extension.</p>
+</div>
+<script src="theme.js"></script>
+<script src="extension.js"></script>
+</body>
+</html>

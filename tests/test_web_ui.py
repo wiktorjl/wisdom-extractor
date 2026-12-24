@@ -17,6 +17,11 @@ from http.server import ThreadingHTTPServer
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import history  # noqa: E402
+import jobs  # noqa: E402
+import pages  # noqa: E402
+import server_urls  # noqa: E402
+import summarize_article  # noqa: E402
 import web_ui  # noqa: E402
 
 ARTICLE = (
@@ -37,7 +42,7 @@ class RunSummarizationTests(unittest.TestCase):
 
         client = FakeClient()
         drafts, genres = [], []
-        result = web_ui.run_summarization(
+        result = jobs.run_summarization(
             {"text": OPINION}, client, on_text=drafts.append,
             on_classification=lambda c: genres.append(c["genre"]))
         self.assertEqual(result["genre"], "opinion")
@@ -51,23 +56,23 @@ class RunSummarizationTests(unittest.TestCase):
         from test_summarize_article import ARTICLE as OPINION, FakeClient
 
         client = FakeClient()
-        result = web_ui.run_summarization({"text": OPINION, "detail": "detailed"}, client)
+        result = jobs.run_summarization({"text": OPINION, "detail": "detailed"}, client)
         self.assertIn("concrete examples", client.calls[1][0])
         self.assertEqual(result["checks"]["target_words"],
-                         list(web_ui.summarize_article.target_words(
-                             web_ui.summarize_article.word_count(OPINION), "detailed")))
+                         list(summarize_article.target_words(
+                             summarize_article.word_count(OPINION), "detailed")))
 
     def test_empty_text_is_rejected(self):
         with self.assertRaises(ValueError):
-            web_ui.run_summarization({"text": "   "}, object())
+            jobs.run_summarization({"text": "   "}, object())
         with self.assertRaises(ValueError):
-            web_ui.run_summarization({"segments": ["old style"]}, object())
+            jobs.run_summarization({"segments": ["old style"]}, object())
 
     def test_source_context_reaches_the_classifier(self):
         from test_summarize_article import FakeClient
 
         client = FakeClient()
-        web_ui.run_summarization(
+        jobs.run_summarization(
             {"text": "a talk about bees", "source_context": "Source: a YouTube video."}, client)
         classifier = [(system, user) for system, user, _ in client.calls if "CLASSIFIER" in system]
         self.assertEqual(len(classifier), 1)
@@ -76,7 +81,7 @@ class RunSummarizationTests(unittest.TestCase):
         self.assertTrue(user.startswith("<<SOURCE NOTE>>\nSource: a YouTube video."))
 
         client = FakeClient()
-        web_ui.run_summarization({"text": "An opinion column."}, client)
+        jobs.run_summarization({"text": "An opinion column."}, client)
         system, user, _ = next(call for call in client.calls if "CLASSIFIER" in call[0])
         self.assertNotIn("SOURCE NOTE", system)
         self.assertNotIn("SOURCE NOTE", user)
@@ -84,7 +89,7 @@ class RunSummarizationTests(unittest.TestCase):
 
 class YouTubePayloadTests(unittest.TestCase):
     def test_transcript_becomes_text_with_server_written_context(self):
-        prepared = web_ui.prepare_youtube_payload({
+        prepared = jobs.prepare_youtube_payload({
             "youtube": {
                 "video_id": YOUTUBE_ID, "title": "Bees", "channel": "Apiary",
                 "caption_kind": "asr", "cues": [{"start_ms": 0, "text": "hello bees"}],
@@ -106,21 +111,21 @@ class YouTubePayloadTests(unittest.TestCase):
                         "cues": [{"start_ms": 0, "text": "hi"}]},
             "title": "My title",
         }
-        self.assertEqual(web_ui.prepare_youtube_payload(payload)["title"], "Bees")
+        self.assertEqual(jobs.prepare_youtube_payload(payload)["title"], "Bees")
         del payload["youtube"]["title"]
-        self.assertEqual(web_ui.prepare_youtube_payload(payload)["title"], "My title")
+        self.assertEqual(jobs.prepare_youtube_payload(payload)["title"], "My title")
 
     def test_live_draft_shows_the_video_title(self):
-        prepared = web_ui.prepare_youtube_payload({
+        prepared = jobs.prepare_youtube_payload({
             "youtube": {"video_id": YOUTUBE_ID, "title": "Keeping  bees",
                         "cues": [{"start_ms": 0, "text": "hi"}]},
         })
-        job = web_ui.SummaryJob(prepared, object())
+        job = jobs.SummaryJob(prepared, object())
         job.streamed("# Generated title\n\n## Advice\nHelp bees")
         draft = job.snapshot()["draft"]
         self.assertEqual(draft["title"], "Keeping  bees")
         self.assertEqual(draft["sections"][0]["heading"], "Advice")
-        article = web_ui.SummaryJob({"text": "x"}, object())
+        article = jobs.SummaryJob({"text": "x"}, object())
         article.streamed("# Generated title\n\nBody")
         self.assertEqual(article.snapshot()["draft"]["title"], "Generated title")
 
@@ -129,32 +134,32 @@ class HelperTests(unittest.TestCase):
     def test_job_timeout_ignores_non_finite_env(self):
         for raw in ("nan", "inf", "-inf", ""):
             with mock.patch.dict(os.environ, {"SUMMARIZER_JOB_TIMEOUT": raw}):
-                self.assertEqual(web_ui._job_timeout(), 480.0)
+                self.assertEqual(jobs.job_timeout(), 480.0)
 
     def test_parse_host_hostname_handles_ipv6_without_port(self):
-        self.assertEqual(web_ui._parse_host_hostname("[::1]"), "::1")
-        self.assertEqual(web_ui._parse_host_hostname("[::1]:8000"), "::1")
-        self.assertEqual(web_ui._parse_host_hostname("localhost:8000"), "localhost")
-        self.assertIsNone(web_ui._parse_host_hostname("evil.com@127.0.0.1"))
+        self.assertEqual(server_urls.parse_host_hostname("[::1]"), "::1")
+        self.assertEqual(server_urls.parse_host_hostname("[::1]:8000"), "::1")
+        self.assertEqual(server_urls.parse_host_hostname("localhost:8000"), "localhost")
+        self.assertIsNone(server_urls.parse_host_hostname("evil.com@127.0.0.1"))
 
     def test_saved_source_upgrades_legacy_segment_payloads(self):
         entry = {"source_payload": {"segments": ["One. ", "Two."], "url": "https://x.example/a"}}
-        self.assertEqual(web_ui._saved_source(entry), {"url": "https://x.example/a", "text": "One. Two."})
+        self.assertEqual(history.saved_source(entry), {"url": "https://x.example/a", "text": "One. Two."})
         self.assertEqual(entry["source_payload"]["segments"], ["One. ", "Two."])  # not mutated
-        self.assertIsNone(web_ui._saved_source({"source_payload": {"segments": ["  "]}}))
-        self.assertIsNone(web_ui._saved_source({}))
+        self.assertIsNone(history.saved_source({"source_payload": {"segments": ["  "]}}))
+        self.assertIsNone(history.saved_source({}))
 
     def test_timing_ignores_runs_from_the_old_pipeline(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "history.json"
             with mock.patch.dict(os.environ, {"WISDOM_EXTRACTOR_HISTORY": str(path)}):
-                web_ui.history.add({"summary": {"title": "Old"}, "genre": "opinion",
+                history.add({"summary": {"title": "Old"}, "genre": "opinion",
                                     "agents": {"classifier": 1, "map": 9, "reduce": 2, "verifier": 1}},
                                    10, duration_seconds=160)
-                web_ui.history.add({"summary": {"title": "New"}, "genre": "opinion",
+                history.add({"summary": {"title": "New"}, "genre": "opinion",
                                     "agents": {"classifier": 1, "summarizer": 1}},
                                    10, duration_seconds=20)
-                timing = web_ui.history.timing()
+                timing = history.timing()
         self.assertEqual(timing["samples"], 1)
         self.assertEqual(timing["average_seconds"], 20)
 
@@ -163,20 +168,20 @@ class HelperTests(unittest.TestCase):
             os.chmod(directory, 0o755)
             path = Path(directory) / "custom-history.json"
             with mock.patch.dict(os.environ, {"WISDOM_EXTRACTOR_HISTORY": str(path)}):
-                web_ui.history.add(
+                history.add(
                     {"summary": {"title": "Good"}, "genre": "opinion",
                      "usage": {"cost": float("nan")}},
                     10, duration_seconds=12.5,
                 )
-                web_ui.history.add(
+                history.add(
                     {"summary": {"title": "Bad"}, "genre": "opinion"},
                     10, duration_seconds=float("nan"),
                 )
                 self.assertEqual(os.stat(directory).st_mode & 0o777, 0o755)
-                timing = web_ui.history.timing()
+                timing = history.timing()
                 self.assertEqual(timing["samples"], 1)
                 self.assertAlmostEqual(timing["average_seconds"], 12.5)
-                self.assertIsNone(web_ui.history.listing()[1]["cost_usd"])
+                self.assertIsNone(history.listing()[1]["cost_usd"])
 
 
 class TagHistoryTests(unittest.TestCase):
@@ -189,54 +194,53 @@ class TagHistoryTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def test_tags_are_normalized_to_one_case_insensitive_form(self):
-        normalize = web_ui.history.normalize_tags
+        normalize = history.normalize_tags
         self.assertEqual(normalize(["Machine  Learning", "#machine-learning", " AI "]),
                          ["machine-learning", "ai"])
         self.assertEqual(normalize(["policy, Climate,,", "#", "  ", "c#"]), ["policy", "climate", "c#"])
         self.assertEqual(normalize(["tab\tand\x00null"]), ["tab-and-null"])
         self.assertEqual(normalize([]), [])
-        self.assertEqual(normalize(["x" * web_ui.history.MAX_TAG_LENGTH, "X" * web_ui.history.MAX_TAG_LENGTH]),
-                         ["x" * web_ui.history.MAX_TAG_LENGTH])
+        self.assertEqual(normalize(["x" * history.MAX_TAG_LENGTH, "X" * history.MAX_TAG_LENGTH]),
+                         ["x" * history.MAX_TAG_LENGTH])
         for bad in ("ai", None, {"ai": 1}, [1], ["ok", None],
-                    ["x" * (web_ui.history.MAX_TAG_LENGTH + 1)],
-                    [f"t{i}" for i in range(web_ui.history.MAX_TAGS + 1)]):
+                    ["x" * (history.MAX_TAG_LENGTH + 1)],
+                    [f"t{i}" for i in range(history.MAX_TAGS + 1)]):
             with self.subTest(tags=bad), self.assertRaises(ValueError):
                 normalize(bad)
 
     def test_tags_are_stored_listed_and_replaced(self):
-        entry = web_ui.history.add({"summary": {"title": "Tagged"}}, 10, tags=["ai"])
-        legacy = web_ui.history.add_error("Failed", 10, "boom")
+        entry = history.add({"summary": {"title": "Tagged"}}, 10, tags=["ai"])
+        legacy = history.add_error("Failed", 10, "boom")
         self.assertEqual(entry["tags"], ["ai"])
         self.assertEqual(legacy["tags"], [])
-        self.assertEqual({item["id"]: item["tags"] for item in web_ui.history.listing()},
+        self.assertEqual({item["id"]: item["tags"] for item in history.listing()},
                          {entry["id"]: ["ai"], legacy["id"]: []})
 
-        self.assertEqual(web_ui.history.set_tags(entry["id"], ["Climate", "ai"]),
+        self.assertEqual(history.set_tags(entry["id"], ["Climate", "ai"]),
                          {"id": entry["id"], "tags": ["climate", "ai"]})
-        self.assertEqual(web_ui.history.get(entry["id"])["tags"], ["climate", "ai"])
-        self.assertIsNone(web_ui.history.set_tags("missing", ["ai"]))
+        self.assertEqual(history.get(entry["id"])["tags"], ["climate", "ai"])
+        self.assertIsNone(history.set_tags("missing", ["ai"]))
         with self.assertRaises(ValueError):
-            web_ui.history.set_tags(entry["id"], "ai")
-        self.assertEqual(web_ui.history.get(entry["id"])["tags"], ["climate", "ai"])
+            history.set_tags(entry["id"], "ai")
+        self.assertEqual(history.get(entry["id"])["tags"], ["climate", "ai"])
 
         # Rewriting an entry in place keeps its tags, as it keeps its star.
-        web_ui.history.add({"summary": {"title": "Rewritten"}}, 10, entry_id=entry["id"])
-        self.assertEqual(web_ui.history.get(entry["id"])["tags"], ["climate", "ai"])
+        history.add({"summary": {"title": "Rewritten"}}, 10, entry_id=entry["id"])
+        self.assertEqual(history.get(entry["id"])["tags"], ["climate", "ai"])
 
     def test_entries_from_older_versions_or_hand_edits_read_as_untagged(self):
-        path = web_ui.history.history_file()
+        path = history.history_file()
         path.write_text(json.dumps([
             {"id": "old", "title": "Before tags"},
             {"id": "odd", "title": "Hand edited", "tags": ["ok", 3, None, ""]},
             {"id": "str", "title": "Not a list", "tags": "ai"},
         ]), encoding="utf-8")
-        self.assertEqual({item["id"]: item["tags"] for item in web_ui.history.listing()},
+        self.assertEqual({item["id"]: item["tags"] for item in history.listing()},
                          {"old": [], "odd": ["ok"], "str": []})
-        self.assertEqual(web_ui.history.get("odd")["tags"], ["ok"])
-        self.assertEqual(web_ui.history.existing_tags(), ["ok"])
+        self.assertEqual(history.get("odd")["tags"], ["ok"])
+        self.assertEqual(history.existing_tags(), ["ok"])
 
     def test_default_must_still_exist_when_saving(self):
-        history = web_ui.history
         first = history.add({}, 12, tags=["bees", "pollination"])
         history.add({}, 12, tags=["bees", "bad,tag", "x" * 41])
         self.assertEqual(history.existing_tags(), ["bees", "pollination"])
@@ -247,11 +251,11 @@ class TagHistoryTests(unittest.TestCase):
 
 class OriginTests(unittest.TestCase):
     def test_accepts_http_and_https_origins(self):
-        self.assertEqual(web_ui._valid_origin("http://127.0.0.1:8000"),
+        self.assertEqual(server_urls.valid_origin("http://127.0.0.1:8000"),
                          "http://127.0.0.1:8000")
-        self.assertEqual(web_ui._valid_origin("https://example.com/"),
+        self.assertEqual(server_urls.valid_origin("https://example.com/"),
                          "https://example.com")
-        self.assertEqual(web_ui._valid_origin("http://[::1]:8000"),
+        self.assertEqual(server_urls.valid_origin("http://[::1]:8000"),
                          "http://[::1]:8000")
 
     def test_rejects_unsafe_or_incomplete_origins(self):
@@ -262,7 +266,7 @@ class OriginTests(unittest.TestCase):
             "http://example.com:99999", "http://example.com:0", "http://:8000", "http://example.com:",
         ):
             with self.subTest(value=value):
-                self.assertIsNone(web_ui._valid_origin(value))
+                self.assertIsNone(server_urls.valid_origin(value))
 
 
 class JobTimeoutTests(unittest.TestCase):
@@ -279,17 +283,17 @@ class JobTimeoutTests(unittest.TestCase):
             os.environ["WISDOM_EXTRACTOR_HISTORY"] = self.old_history
 
     def test_job_returns_an_error_when_the_pipeline_exceeds_the_cap(self):
-        job = web_ui.SummaryJob({"text": "x"}, object())
-        with mock.patch.object(web_ui, "_job_timeout", return_value=0.05), \
-                mock.patch.object(web_ui, "run_summarization",
+        job = jobs.SummaryJob({"text": "x"}, object())
+        with mock.patch.object(jobs, "job_timeout", return_value=0.05), \
+                mock.patch.object(jobs, "run_summarization",
                                   side_effect=lambda *args, **kwargs: time.sleep(0.4)):
             job.run()
         self.assertEqual(job.status, "error")
         self.assertIn("did not finish", job.error)
-        entry = web_ui.history.listing()[0]
+        entry = history.listing()[0]
         self.assertEqual(entry["status"], "error")
         self.assertIn("did not finish", entry["error"])
-        self.assertEqual(web_ui.history.get(entry["id"])["source_payload"], {"text": "x"})
+        self.assertEqual(history.get(entry["id"])["source_payload"], {"text": "x"})
 
 
 class ServerTests(unittest.TestCase):
@@ -404,7 +408,7 @@ class ServerTests(unittest.TestCase):
                 self.assertIn('src="theme.js"', page)
                 self.assertNotIn("__NAV_SIGNOUT__", page)
                 self.assertNotIn("__BRAND_MARK__", page)
-                self.assertIn(web_ui.BRAND_MARK_SVG, page)
+                self.assertIn(pages.BRAND_MARK_SVG, page)
                 self.assertIn("data-theme-picker", page)
 
     def test_extension_page_and_download(self):
@@ -446,7 +450,8 @@ class ServerTests(unittest.TestCase):
     def test_extension_download_uses_requested_origin(self):
         origin = "http://reader.example:8000"
         url = self.base + "/extension/download?origin=" + quote(origin, safe="")
-        with urllib.request.urlopen(url) as response:
+        request = urllib.request.Request(url, headers={"Sec-Fetch-Site": "same-origin"})
+        with urllib.request.urlopen(request) as response:
             archive = response.read()
         with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
             background = bundle.read("wisdom-extractor-chrome/background.js").decode("utf-8")
@@ -456,12 +461,15 @@ class ServerTests(unittest.TestCase):
         self.assertIn(f'const FALLBACK_ORIGIN = "{origin}";', options)
         self.assertIn(f"{origin}/*", manifest["host_permissions"])
 
-    def test_extension_page_uses_requested_origin(self):
-        origin = "https://reader.example"
-        url = self.base + "/extension?origin=" + quote(origin, safe="")
-        with urllib.request.urlopen(url) as response:
-            page = response.read().decode("utf-8")
-        self.assertIn(origin, page)
+    def test_link_from_elsewhere_cannot_choose_the_extension_server(self):
+        for headers in ({}, {"Sec-Fetch-Site": "cross-site"}, {"Sec-Fetch-Site": "none"}):
+            with self.subTest(headers=headers):
+                url = self.base + "/extension/download?origin=" + quote("https://evil.example", safe="")
+                with urllib.request.urlopen(urllib.request.Request(url, headers=headers)) as response:
+                    archive = response.read()
+                with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
+                    background = bundle.read("wisdom-extractor-chrome/background.js").decode("utf-8")
+                self.assertIn(f'const SERVER_ORIGIN = "{self.base}";', background)
 
     def test_invalid_extension_origin_falls_back_to_host(self):
         url = self.base + "/extension/download?origin=" + quote("javascript:alert(1)", safe="")
@@ -471,59 +479,22 @@ class ServerTests(unittest.TestCase):
             background = bundle.read("wisdom-extractor-chrome/background.js").decode("utf-8")
         self.assertIn(f'const SERVER_ORIGIN = "{self.base}";', background)
 
-    def test_extension_cors_preflight_is_allowed(self):
-        request = urllib.request.Request(
-            self.base + "/api/summarize",
-            method="OPTIONS",
-            headers={
-                "Origin": "chrome-extension://test-extension",
-                "Access-Control-Request-Method": "POST",
-                "Access-Control-Request-Headers": "content-type",
-                "Access-Control-Request-Private-Network": "true",
-            },
-        )
-        with urllib.request.urlopen(request) as response:
-            self.assertEqual(response.status, 204)
-            self.assertEqual(
-                response.headers["Access-Control-Allow-Origin"],
-                "chrome-extension://test-extension",
-            )
-            self.assertEqual(
-                response.headers["Access-Control-Allow-Private-Network"], "true"
-            )
-
-    def test_web_origin_cannot_preflight_summaries(self):
-        request = urllib.request.Request(
-            self.base + "/api/summarize",
-            method="OPTIONS",
-            headers={
-                "Origin": "https://example.com",
-                "Access-Control-Request-Method": "POST",
-            },
-        )
-        with self.assertRaises(urllib.error.HTTPError) as caught:
-            urllib.request.urlopen(request)
-        self.assertEqual(caught.exception.code, 403)
-        caught.exception.close()
-
-    def test_extension_origin_can_read_an_api_error(self):
-        request = urllib.request.Request(
-            self.base + "/api/summarize",
-            data=json.dumps({"text": ""}).encode("utf-8"),
-            method="POST",
-            headers={
-                "Content-Type": "application/json",
-                "Origin": "chrome-extension://test-extension",
-            },
-        )
-        with self.assertRaises(urllib.error.HTTPError) as caught:
-            urllib.request.urlopen(request)
-        self.assertEqual(caught.exception.code, 400)
-        self.assertEqual(
-            caught.exception.headers["Access-Control-Allow-Origin"],
-            "chrome-extension://test-extension",
-        )
-        caught.exception.close()
+    def test_other_origins_cannot_preflight_or_read_the_api(self):
+        # An extension with a host permission needs neither; this keeps the others out.
+        for origin in ("https://example.com", "chrome-extension://test-extension"):
+            with self.subTest(origin=origin):
+                request = urllib.request.Request(
+                    self.base + "/api/summarize",
+                    method="OPTIONS",
+                    headers={"Origin": origin, "Access-Control-Request-Method": "POST"},
+                )
+                with self.assertRaises(urllib.error.HTTPError) as caught:
+                    urllib.request.urlopen(request)
+                self.assertEqual(caught.exception.code, 403)
+                caught.exception.close()
+                request = urllib.request.Request(self.base + "/api/history", headers={"Origin": origin})
+                with urllib.request.urlopen(request) as response:
+                    self.assertNotIn("Access-Control-Allow-Origin", response.headers)
 
     def test_segmentation_routes_are_gone(self):
         for path in ("/extract", "/api/settings"):
@@ -591,7 +562,7 @@ class ServerTests(unittest.TestCase):
             self.assertEqual(self.request(f"/api/history/{entry_id}")[0], 404)
 
     def test_star_endpoint_validation_and_csrf(self):
-        entry = web_ui.history.add({"summary": {"title": "Saved"}}, 10)
+        entry = history.add({"summary": {"title": "Saved"}}, 10)
         entry_id = entry["id"]
         for bad_body in ({}, {"starred": "yes"}, {"starred": 1}, []):
             with self.subTest(body=bad_body):
@@ -610,8 +581,8 @@ class ServerTests(unittest.TestCase):
         )
 
     def test_tags_endpoint_replaces_tags_and_history_filters_by_them(self):
-        bees = web_ui.history.add({"summary": {"title": "Bees"}}, 10)["id"]
-        wasps = web_ui.history.add({"summary": {"title": "Wasps"}}, 10)["id"]
+        bees = history.add({"summary": {"title": "Bees"}}, 10)["id"]
+        wasps = history.add({"summary": {"title": "Wasps"}}, 10)["id"]
         status, data = self.post({"tags": ["Insects", "#Policy", "insects"]},
                                  path=f"/api/history/{bees}/tags")
         self.assertEqual(status, 200)
@@ -639,7 +610,7 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(ids("?tag=policy"), set())
 
     def test_tags_endpoint_validation_and_csrf(self):
-        entry_id = web_ui.history.add({"summary": {"title": "Saved"}}, 10)["id"]
+        entry_id = history.add({"summary": {"title": "Saved"}}, 10)["id"]
         path = f"/api/history/{entry_id}/tags"
         for bad_body in ({}, {"tags": "ai"}, {"tags": [1]}, {"tags": ["x" * 41]},
                          {"tags": [f"t{i}" for i in range(21)]}, []):
@@ -663,7 +634,7 @@ class ServerTests(unittest.TestCase):
             release.wait(5)
             return {"summary": {"title": "Done", "sections": []}, "usage": {}}
 
-        with mock.patch.object(web_ui, "run_summarization", side_effect=fake_run), \
+        with mock.patch.object(jobs, "run_summarization", side_effect=fake_run), \
                 mock.patch.object(web_ui.Handler, "client_factory", staticmethod(object)):
             status, job = self.post({"text": "Some text.", "tags": ["Draft"]}, path="/api/summarize")
             self.assertEqual(status, 202)
@@ -680,7 +651,7 @@ class ServerTests(unittest.TestCase):
         result = {"summary": {"title": "Opinion", "sections": []}}
         source = OPINION + "Evidence and context. " * 200
         with mock.patch.object(web_ui.Handler, "client_factory", staticmethod(object)), \
-                mock.patch.object(web_ui, "run_summarization", side_effect=[
+                mock.patch.object(jobs, "run_summarization", side_effect=[
                     dict(result), RuntimeError("Temporary failure"), dict(result),
                 ]):
             status, job = self.post({"text": source, "tags": ["Essays", "#AI"]}, path="/api/summarize")
@@ -711,8 +682,8 @@ class ServerTests(unittest.TestCase):
     def test_jev_tags_new_extractions_and_respects_changes(self, connect):
         from test_summarize_article import FakeClient
 
-        web_ui.history.add({"summary": {"title": "Old article"}}, 10, tags=["ai", "policy"])
-        web_ui.history.add({}, 10, tags=["ai", "climate"])
+        history.add({"summary": {"title": "Old article"}}, 10, tags=["ai", "policy"])
+        history.add({}, 10, tags=["ai", "climate"])
         response = connect.return_value.getresponse.return_value.__enter__.return_value
         response.status = 200
         response.read.return_value = b'{"answers":{"tag":{"type":"choice","choice":"ai"}}}'
@@ -764,9 +735,9 @@ class ServerTests(unittest.TestCase):
             empty = new_result()
             self.assertEqual(empty["tags"], [])
             self.assertEqual(empty["tag_status"], "no_tags")
-            web_ui.history.add({}, 1, tags=["one"])
+            history.add({}, 1, tags=["one"])
             self.assertEqual(new_result()["tags"], ["one"])
-            web_ui.history.add({}, 1, tags=["two"])
+            history.add({}, 1, tags=["two"])
             os.environ["TYPESAFE_API_KEY"] = ""
             disabled = new_result()
             self.assertEqual(disabled["tags"], [])
@@ -778,7 +749,7 @@ class ServerTests(unittest.TestCase):
     def test_jev_failure_does_not_lose_a_summary_or_create_a_tag(self, connect):
         from test_summarize_article import FakeClient
 
-        web_ui.history.add({}, 1, tags=["ai", "climate"])
+        history.add({}, 1, tags=["ai", "climate"])
         response = connect.return_value.getresponse.return_value.__enter__.return_value
         response.status = 200
         response.read.side_effect = [b'{"answers":{"tag":{"type":"choice","choice":"invented"}}}',
@@ -791,29 +762,29 @@ class ServerTests(unittest.TestCase):
                 done = self.poll(job["job_id"])[1]
                 self.assertEqual(done["status"], "done")
                 self.assertEqual(done["result"]["tags"], [])
-                entry = web_ui.history.get(done["result"]["history_id"])
+                entry = history.get(done["result"]["history_id"])
                 self.assertEqual(entry["tags"], [])
                 self.assertEqual(entry["tag_status"], "unavailable")
                 self.assertTrue(entry["summary"]["sections"])
-                web_ui.history.set_tags(entry["id"], ["climate"])
-                self.assertNotIn("tag_status", web_ui.history.get(entry["id"]))
+                history.set_tags(entry["id"], ["climate"])
+                self.assertNotIn("tag_status", history.get(entry["id"]))
         self.assertEqual(connect.call_count, 4)
         self.assertNotIn("test-key", str(warnings.output))
 
     @mock.patch.dict(os.environ, {"JEV_API_KEY": "test-key"})
     @mock.patch("jev.choose_tag", return_value="bees")
     def test_jev_sees_the_final_youtube_title_on_first_successful_retry(self, choose):
-        web_ui.history.add({}, 1, tags=["bees", "fruit"])
+        history.add({}, 1, tags=["bees", "fruit"])
         video = {"video_id": YOUTUBE_ID, "title": "Keeping bees",
                  "cues": [{"start_ms": 0, "text": "Original transcript"}]}
         with mock.patch.object(web_ui.Handler, "client_factory", staticmethod(object)), \
-                mock.patch.object(web_ui, "run_summarization", side_effect=[
+                mock.patch.object(jobs, "run_summarization", side_effect=[
                     RuntimeError("Temporary failure"), {"summary": {"title": "Generated"}},
                 ]):
             _, job = self.post({"youtube": video}, headers={"Origin": "chrome-extension://abc"})
             self.assertEqual(self.poll(job["job_id"])[1]["status"], "error")
             choose.assert_not_called()
-            failed = next(e for e in web_ui.history.listing() if e["status"] == "error")
+            failed = next(e for e in history.listing() if e["status"] == "error")
             _, retry = self.post({}, path=f"/api/history/{failed['id']}/retry")
             result = self.poll(retry["job_id"])[1]["result"]
             self.assertEqual(result["tags"], ["bees"])
@@ -832,16 +803,18 @@ class ServerTests(unittest.TestCase):
             page = response.read().decode("utf-8")
         for control in ('id="tag-editor"', 'id="tag-input"', 'id="tag-suggestions"', 'id="tag-filter"'):
             self.assertIn(control, page)
-        self.assertIn(f"var TAG_MAX_LENGTH = {web_ui.history.MAX_TAG_LENGTH};", page)
-        self.assertIn(f"var TAG_MAX_COUNT = {web_ui.history.MAX_TAGS};", page)
+        with urllib.request.urlopen(self.base + "/app.js") as response:
+            page = response.read().decode("utf-8")
+        self.assertIn(f"var TAG_MAX_LENGTH = {history.MAX_TAG_LENGTH};", page)
+        self.assertIn(f"var TAG_MAX_COUNT = {history.MAX_TAGS};", page)
 
     def test_history_trim_preserves_starred_entries(self):
-        with mock.patch.object(web_ui.history, "MAX_ENTRIES", 3):
-            first = web_ui.history.add({"summary": {"title": "Pinned"}}, 10)
-            web_ui.history.set_starred(first["id"], True)
+        with mock.patch.object(history, "MAX_ENTRIES", 3):
+            first = history.add({"summary": {"title": "Pinned"}}, 10)
+            history.set_starred(first["id"], True)
             for i in range(4):
-                web_ui.history.add({"summary": {"title": f"Item {i}"}}, 10)
-            entries = web_ui.history.listing()
+                history.add({"summary": {"title": f"Item {i}"}}, 10)
+            entries = history.listing()
             self.assertEqual(len(entries), 3)
             self.assertIn(first["id"], [e["id"] for e in entries])
 
@@ -850,6 +823,8 @@ class ServerTests(unittest.TestCase):
             page = response.read().decode("utf-8")
         self.assertIn('id="star-btn"', page)
         self.assertIn('id="filter-starred"', page)
+        with urllib.request.urlopen(self.base + "/app.js") as response:
+            page = response.read().decode("utf-8")
         for label in ("Today", "Yesterday", "This week", "Last week", "Past 30 days", "Older"):
             self.assertIn(label, page)
 
@@ -859,7 +834,7 @@ class ServerTests(unittest.TestCase):
         source = OPINION + "Evidence and context. " * 200
         url = "https://example.com/article"
         with mock.patch.object(web_ui.Handler, "client_factory", staticmethod(FakeClient)), \
-                mock.patch.object(web_ui, "run_summarization", wraps=web_ui.run_summarization) as run:
+                mock.patch.object(jobs, "run_summarization", wraps=jobs.run_summarization) as run:
             status, job = self.post({"text": source, "url": url}, path="/api/summarize")
             self.assertEqual(status, 202)
             original = self.poll(job["job_id"])[1]["result"]
@@ -867,7 +842,7 @@ class ServerTests(unittest.TestCase):
             path = f"/api/history/{entry_id}"
             status, saved = self.request(path)
             self.assertEqual(status, 200)
-            self.assertEqual(saved["redo_options"], {"more": "detailed", "less": "brief"})
+            self.assertEqual(saved["redo_options"], {"template": True, "more": "detailed", "less": "brief"})
             self.assertNotIn("source_payload", saved)
 
             results = {"standard": original}
@@ -876,7 +851,7 @@ class ServerTests(unittest.TestCase):
                 self.assertEqual(status, 202)
                 result = self.poll(job["job_id"])[1]["result"]
                 self.assertEqual(result["detail"], detail)
-                self.assertEqual(result["redo_options"], {reverse: "standard"})
+                self.assertEqual(result["redo_options"], {"template": True, reverse: "standard"})
                 self.assertEqual(result["source_url"], url)
                 self.assertEqual(run.call_args.args[0]["text"], source)
                 self.assertNotIn("source_payload", result)
@@ -895,7 +870,7 @@ class ServerTests(unittest.TestCase):
                          {result["history_id"] for result in results.values()})
 
     def test_redo_rejects_legacy_entry_and_invalid_requests(self):
-        entry = web_ui.history.add({"summary": {"title": "Older summary"}}, 100)
+        entry = history.add({"summary": {"title": "Older summary"}}, 100)
         path = f"/api/history/{entry['id']}"
         self.assertEqual(self.request(path)[1]["redo_options"], {})
         self.assertEqual(self.post({"direction": "less"}, path=path + "/redo")[0], 409)
@@ -918,7 +893,7 @@ class ServerTests(unittest.TestCase):
             }
 
         try:
-            with mock.patch.object(web_ui, "run_summarization", side_effect=fake_run), \
+            with mock.patch.object(jobs, "run_summarization", side_effect=fake_run), \
                     mock.patch.object(web_ui.Handler, "client_factory",
                                       staticmethod(lambda: object())):
                 status, data = self.post({
@@ -966,7 +941,7 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(done["source_url"], "https://orca.example/article")
 
     def test_failed_job_appears_as_error_in_history(self):
-        with mock.patch.object(web_ui, "run_summarization",
+        with mock.patch.object(jobs, "run_summarization",
                                side_effect=RuntimeError("model exploded")), \
                 mock.patch.object(web_ui.Handler, "client_factory",
                                   staticmethod(lambda: object())):
@@ -1007,7 +982,7 @@ class ServerTests(unittest.TestCase):
         }
         result = {"summary": {"title": "Bees", "sections": []}}
         with mock.patch.object(web_ui.Handler, "client_factory", staticmethod(object)), \
-                mock.patch.object(web_ui, "run_summarization", side_effect=[
+                mock.patch.object(jobs, "run_summarization", side_effect=[
                     dict(result), RuntimeError("Temporary failure"), dict(result),
                 ]) as run:
             status, job = self.post({"youtube": transcript}, path="/api/summarize")
@@ -1030,11 +1005,14 @@ class ServerTests(unittest.TestCase):
             self.assertEqual(retried["detail"], "detailed")
             self.assertEqual(retried["summary"]["title"], "Keeping bees")
             self.assertEqual(retried["source_url"], f"https://www.youtube.com/watch?v={YOUTUBE_ID}")
-            self.assertEqual(self.request(failed_path)[1]["status"], "error")
+            # The retry replaces the failed entry.
+            self.assertEqual(retried["history_id"], failed["id"])
+            self.assertEqual(self.request(failed_path)[1]["status"], "done")
+            self.assertEqual(len(self.request("/api/history")[1]["entries"]), 2)
             self.assertEqual(self.post({}, path=original_path + "/retry")[0], 409)
 
     def test_retry_rejects_legacy_failures_and_cross_origin_requests(self):
-        entry = web_ui.history.add_error("Older failure", 100, "Temporary failure")
+        entry = history.add_error("Older failure", 100, "Temporary failure")
         path = f"/api/history/{entry['id']}"
         self.assertFalse(self.request(path)[1]["can_retry"])
         self.assertEqual(self.post({}, path=path + "/retry")[0], 409)
@@ -1044,7 +1022,7 @@ class ServerTests(unittest.TestCase):
 
     def test_summarize_rejects_bad_payloads(self):
         self.assertEqual(self.post({"segments": ["Old style."]}, path="/api/summarize")[0], 400)
-        too_long = "a" * (web_ui.summarize_article.MAX_SOURCE_CHARS + 1)
+        too_long = "a" * (summarize_article.MAX_SOURCE_CHARS + 1)
         status, data = self.post({"text": too_long}, path="/api/summarize")
         self.assertEqual(status, 400)
         self.assertIn("too long", data["error"])
@@ -1072,7 +1050,7 @@ class ServerTests(unittest.TestCase):
             }
 
         try:
-            with mock.patch.object(web_ui, "run_summarization", side_effect=fake_run), \
+            with mock.patch.object(jobs, "run_summarization", side_effect=fake_run), \
                     mock.patch.object(web_ui.Handler, "client_factory",
                                       staticmethod(lambda: object())):
                 status, data = self.post({
@@ -1120,7 +1098,7 @@ class ServerTests(unittest.TestCase):
     def test_saved_youtube_summary_uses_the_original_title_when_reopened(self):
         result = {"summary": {"title": "Generated title", "sections": []},
                   "markdown": "# Generated title\nSaved summary body\n"}
-        entry = web_ui.history.add(
+        entry = history.add(
             result, 100, source_type="youtube",
             source_payload={"title": "Video title", "source": {"type": "youtube"}},
         )
@@ -1139,7 +1117,7 @@ class ServerTests(unittest.TestCase):
             captured.update(payload)
             return {"summary": {"title": "T", "sections": []}, "usage": {}}
 
-        with mock.patch.object(web_ui, "run_summarization", side_effect=fake_run), \
+        with mock.patch.object(jobs, "run_summarization", side_effect=fake_run), \
                 mock.patch.object(web_ui.Handler, "client_factory",
                                   staticmethod(lambda: object())):
             status, data = self.post({

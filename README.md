@@ -38,7 +38,12 @@ With `WISDOM_USERNAME` and `WISDOM_PASSWORD` set (in the shell or `.env`),
 every page and API call requires signing in; the server refuses a non-localhost
 `--host` without them unless you pass `--no-auth`. `WISDOM_BASE_PATH` (or
 `--base-path`) serves the app under a prefix such as `/wisdom/`, whether or not
-the proxy strips it. To run it as a container that updates itself and is
+the proxy strips it. The server speaks plain HTTP, so on a network anyone in
+between can read the password; put it behind HTTPS, for example with Tailscale
+Serve. With sign-in off, the server answers only requests addressed to
+`localhost` or, with another `--host`, to an IP address or a name without a dot.
+List any other name you use in `WISDOM_ALLOWED_HOSTS`, separated by commas. To
+run it as a container that updates itself and is
 exposed with Tailscale Serve, see [docs/deployment.md](docs/deployment.md).
 
 Paste an article and press **Summarize**. The classifier first identifies the
@@ -49,13 +54,46 @@ estimated API cost.
 
 Finished summaries appear in the history sidebar and are stored in
 `~/.local/share/wisdom-extractor/history.json` (or under `XDG_DATA_HOME`).
+History holds 100 summaries. Past that, the oldest one without a star is
+removed for each new one, so star what you want to keep. If the file is ever
+damaged, the server keeps it as `history.json.corrupt-<time>` and starts a new
+one.
+
 Use **More detail** or **Less detail** on a summary to generate a new version
 from the same source. History keeps each version and the source text used to
 generate it. To adjust an older summary created without saved source text,
 summarize the original source again.
 
-Open **Supported summary types** in the sidebar, or visit `/types`, to see every
+Up to 8 summaries run at once; set `WISDOM_MAX_JOBS` to change that. If the
+server stops while one is running, it appears in history as failed, with
+**Retry**.
+
+### Templates
+
+A template is the technique and set of sections a summary is written with, such
+as the argument map for opinion columns. **Auto-detect** lets the classifier
+pick one. To choose it yourself, use the **Template** menu beside **Summarize**.
+
+To change the template of a finished summary, pick another one under its title
+and press **Regenerate**. That writes a new version from the saved source, with
+the same detail level and tags, and keeps the old one. **More detail** and
+**Less detail** keep the template you chose. A failed summary can be retried
+with a different template.
+
+The model is told that you chose the template, and to leave out sections the
+source does not support.
+
+Open **Summary types** in the sidebar, or visit `/types`, to see every
 content type and the approach it uses.
+
+```bash
+# choose a template (a key shown on /types, or "auto")
+curl -X POST 'http://127.0.0.1:8000/api/summarize' \
+     -H 'Content-Type: application/json' -d '{"text": "…", "template": "opinion"}'
+# write a new version of a saved summary with another template
+curl -X POST 'http://127.0.0.1:8000/api/history/<id>/redo' \
+     -H 'Content-Type: application/json' -d '{"template": "news_report"}'
+```
 
 ### Tags
 
@@ -230,6 +268,7 @@ The same pipeline runs from the command line:
 ```bash
 python3 summarize_article.py article.txt
 python3 summarize_article.py article.txt --detail brief -o summary.md --json summary.json
+python3 summarize_article.py article.txt --template opinion
 cat article.txt | python3 summarize_article.py -
 ```
 
@@ -251,7 +290,9 @@ receive no reasoning setting.
 ### Time limits
 
 The web server bounds long runs with `SUMMARIZER_DEADLINE` (pipeline budget,
-default 420s) and `SUMMARIZER_JOB_TIMEOUT` (hard job cap, default 480s). If a
+default 420s, or a minute less than a longer job cap) and
+`SUMMARIZER_JOB_TIMEOUT` (hard job cap, default 480s). At either limit the model
+call is stopped, so it does not keep costing money. If a
 provider call stalls, `SUMMARIZER_TIMEOUT` (default 60s, the longest wait for
 the next piece of a reply) and `SUMMARIZER_RETRIES` (default 1) apply per call.
 The result records token usage and the provider-reported cost when the API
@@ -278,6 +319,20 @@ question). `--judge MODEL` also has a separate model list factual errors in each
 summary (omissions do not count); a judge that is also being compared may favor
 its own summaries. History keeps source text only for summaries made since the
 More/Less detail feature, so older entries are skipped.
+
+## Code layout
+
+| File | What it holds |
+|---|---|
+| `web_ui.py` | The HTTP server: routes, request checks, start-up |
+| `jobs.py` | Summaries running in the background |
+| `chat.py` | Questions about a saved summary |
+| `history.py` | The history file |
+| `summarize_article.py` | Templates, prompts, the model client and quote checks |
+| `youtube_transcript.py`, `jev.py` | Transcripts from the extension; automatic tags |
+| `auth.py`, `server_urls.py` | Sign-in; addresses and the path prefix |
+| `pages.py`, `templates/`, `static/` | Pages, styles and scripts |
+| `extension_package.py`, `chrome-extension/` | The Chrome extension and its download |
 
 ## Tests
 

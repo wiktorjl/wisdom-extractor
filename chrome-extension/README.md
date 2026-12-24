@@ -22,20 +22,25 @@ python3 web_ui.py
 # then open http://127.0.0.1:8000/
 ```
 
-To use the web UI from another machine, start the server with
-`--host 0.0.0.0` and download the zip from the address that browser uses, for
-example `http://<server-address>:8000/extension`. The copy served by the web UI
-is preconfigured for that address. The source folder in this repository keeps
-the local `127.0.0.1` default.
+To use the web UI from another machine, download the zip from the address that
+browser uses, for example `https://<server-address>/extension`. The copy served
+by the web UI is preconfigured for that address. Use an HTTPS address: over
+plain HTTP, others on the network can read your password and the pages you send.
+The source folder in this repository keeps the local `127.0.0.1` default.
 
 ## Settings
 
 To change the server address after installation, right-click the toolbar icon
 and choose **Options**, or open `chrome://extensions`, click **Details** on
-Wisdom Extractor, then **Extension options**. Enter just the origin, for
-example `http://orca:8000`, and click **Save server address**. Chrome will ask
-for permission to access that host; allow it so the extension can send pages
-there.
+Wisdom Extractor, then **Extension options**. Enter the address you use for the
+web app, for example `http://orca:8000` or `https://orca.example.ts.net/wisdom`,
+and click **Save**. Chrome will ask for permission to access that host; allow it
+so the extension can send pages there. The extension sends nothing to a server
+that Chrome has not allowed.
+
+When the server requires sign-in, enter your username and password on the same
+page. The extension keeps a sign-in token, not the password. **Sign out** ends
+that token on the server and forgets it.
 
 If you prefer to edit the files, change `SERVER_ORIGIN` at the top of
 `background.js` and update `host_permissions` in `manifest.json` to match, then
@@ -47,6 +52,11 @@ Open an article and click the Wisdom Extractor icon. The extension reads the
 page in place, sends the text to `/api/summarize`, and shows a confirmation
 toast. The web UI's History sidebar shows the request as **Processing** while
 it runs, then refreshes with the finished summary.
+
+If the server needs you to sign in, or Chrome has not allowed access to it, the
+extension opens its Options page and says what to do. Chrome does not let
+extensions read some pages, such as `chrome://` pages and the Chrome Web Store.
+There the icon shows `!`; point at it to read the reason.
 
 ### YouTube videos
 
@@ -79,7 +89,7 @@ not collect anything beyond the page text or transcript you explicitly send.
 - `manifest.json` — extension metadata and permissions.
 - `background.js` — click handling, page and YouTube transcript extraction,
   upload, badge, and toast.
-- `options.html`, `options.js` — extension options page for changing the server address.
+- `options.html`, `options.js` — extension options page for the server address and sign-in.
 - `icons/` — toolbar and extension icons.
 
 There is no build step. For development, load this folder unpacked directly.

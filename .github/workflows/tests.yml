@@ -2,6 +2,8 @@ name: Tests
 
 on:
   push:
+    # Branches only, so that pushing a git tag never publishes an image.
+    branches: ["**"]
   pull_request:
   workflow_dispatch:
 
@@ -12,46 +14,76 @@ concurrency:
   group: tests-${{ github.ref }}
   cancel-in-progress: true
 
+# Actions are pinned to commits; Dependabot updates the pins (.github/dependabot.yml).
 jobs:
   unit-tests:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.12"
 
       # The Chrome extension tests run JS through node; without it they are skipped.
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: "lts/*"
+
+      - name: Check JavaScript syntax
+        run: |
+          set -euo pipefail
+          for file in static/*.js chrome-extension/*.js; do
+            node --check "$file"
+          done
 
       - name: Run tests
         run: python -m unittest discover -s tests -v
 
-  # Runs only after the tests pass, and only for pushed code (not pull requests,
+  # Builds the image on pull requests too, so that a file missing from the
+  # Containerfile fails here and not in production.
+  image-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - name: Build the amd64 image with podman
+        run: podman build --platform linux/amd64 -t localhost/wisdom-extractor:check -f Containerfile .
+
+      # Importing web_ui loads every module, template and static file.
+      - name: Import the app inside the image
+        run: podman run --rm --network=none localhost/wisdom-extractor:check python -c "import web_ui"
+
+  # Runs only after the checks pass, and only for pushed code (not pull requests,
   # whose workflows cannot write packages from forks anyway).
   publish-image:
-    needs: unit-tests
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    needs: [unit-tests, image-check]
+    if: github.event_name != 'pull_request' && github.ref_type == 'branch'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       # Registers QEMU so podman can build the arm64 image on an amd64 runner.
-      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with:
           platforms: arm64
 
       - name: Build multi-arch image with podman
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
@@ -63,17 +95,25 @@ jobs:
             --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
             -f Containerfile .
           # Tags: latest (default branch only), the branch name, and sha-<short sha>.
-          tags="sha-${GITHUB_SHA::7} $(echo "$GITHUB_REF_NAME" | tr -c 'A-Za-z0-9_.\n-' '-')"
-          if [ "$GITHUB_REF_NAME" = "${{ github.event.repository.default_branch }}" ]; then
+          branch="$(printf '%s' "$GITHUB_REF_NAME" | tr -c 'A-Za-z0-9_.-' '-')"
+          # A branch must not take over the tags that hosts run or pin.
+          case "$branch" in
+            latest | sha-*) branch="branch-$branch" ;;
+          esac
+          tags="sha-${GITHUB_SHA::7} $branch"
+          if [ "$GITHUB_REF_NAME" = "$DEFAULT_BRANCH" ]; then
             tags="$tags latest"
           fi
           echo "IMAGE=$image" >> "$GITHUB_ENV"
           echo "TAGS=$tags" >> "$GITHUB_ENV"
 
       - name: Push to GitHub Container Registry
+        env:
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          echo "${{ secrets.GITHUB_TOKEN }}" | podman login ghcr.io -u "${{ github.actor }}" --password-stdin
+          printf '%s' "$REGISTRY_TOKEN" | podman login ghcr.io -u "$REGISTRY_USER" --password-stdin
           for tag in $TAGS; do
             podman manifest push --all wisdom-extractor:ci "docker://$IMAGE:$tag"
             echo "Pushed $IMAGE:$tag"

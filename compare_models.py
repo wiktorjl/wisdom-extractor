@@ -46,6 +46,7 @@ from typing import Any, Sequence
 import history
 import summarize_article as sa
 from env_file import load_dotenv
+from values import finite_nonneg, repair_text
 
 DEFAULT_MODELS = (
     "deepseek/deepseek-v4.1-flash-1017",
@@ -67,14 +68,10 @@ def load_sources(path: Path, limit: int | None = None) -> list[dict[str, Any]]:
     entries = json.loads(path.read_text(encoding="utf-8"))
     sources: dict[str, dict[str, Any]] = {}
     for entry in entries if isinstance(entries, list) else []:
-        payload = entry.get("source_payload") if isinstance(entry, dict) else None
-        if not isinstance(payload, dict):
+        payload = history.saved_source(entry) if isinstance(entry, dict) else None
+        if payload is None or len(payload["text"]) > sa.MAX_SOURCE_CHARS:
             continue
-        text = payload.get("text")
-        if not isinstance(text, str) and isinstance(payload.get("segments"), list):
-            text = "".join(item for item in payload["segments"] if isinstance(item, str))
-        if not isinstance(text, str) or not text.strip() or len(text) > sa.MAX_SOURCE_CHARS:
-            continue
+        text = repair_text(payload["text"])
         key = hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
         source = sources.setdefault(key, {
             "id": key,
@@ -90,8 +87,8 @@ def load_sources(path: Path, limit: int | None = None) -> list[dict[str, Any]]:
         if done and (source["baseline"] is None or (standard and not source["baseline"]["standard"])):
             source["baseline"] = {
                 "model": entry.get("model"),
-                "seconds": entry.get("duration_seconds"),
-                "cost": entry.get("cost_usd"),
+                "seconds": finite_nonneg(entry.get("duration_seconds")),
+                "cost": finite_nonneg(entry.get("cost_usd")),
                 "markdown": entry.get("markdown"),
                 "standard": standard,
             }
@@ -165,10 +162,11 @@ def judge_one(row: dict[str, Any], source: dict[str, Any], judge_model: str,
     base = sa.client_from_env(judge_model)
     client = sa.ChatClient(base.api_key, base.base_url, base.model, timeout=base.timeout,
                            retries=base.retries,
-                           reasoning=reasoning if sa._is_openrouter(base.base_url) else None)
+                           reasoning=reasoning if sa.is_openrouter(base.base_url) else None)
+    client.deadline = time.monotonic() + sa.configured_deadline()
     try:
-        verdict = sa._ask_json(client, JUDGE_SYSTEM,
-                               f"SOURCE:\n{source['text']}\n\nSUMMARY:\n{row['markdown']}")
+        verdict = sa.ask_json(client, JUDGE_SYSTEM,
+                              f"SOURCE:\n{source['text']}\n\nSUMMARY:\n{row['markdown']}")
         errors = verdict.get("errors")
         row["judge_errors"] = [e for e in errors if isinstance(e, dict)] if isinstance(errors, list) else []
     except Exception as exc:

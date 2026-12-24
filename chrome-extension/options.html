@@ -166,6 +166,10 @@
     .primary, .ghost { width: 100%; }
     .signin .grid { grid-template-columns: 1fr; }
   }
+  @media (prefers-reduced-motion: reduce) {
+    * { transition: none !important; }
+    .primary:hover { transform: none; }
+  }
 </style>
 </head>
 <body>

@@ -5,13 +5,16 @@
  * in chrome.storage.local. Saving requests an optional host permission for
  * that origin so the background worker can POST page text to it. When the
  * server requires sign-in, the username and password are exchanged for a
- * token at /api/login; only the token is stored, never the password.
+ * token at /api/login; only the token is stored, never the password. The
+ * server sends no CORS headers, so every request needs that host permission.
  */
 
 const STORAGE_KEY = "serverOrigin";
 const TOKEN_KEY = "authToken";
 const TOKEN_SERVER_KEY = "authServer";
 const TOKEN_USER_KEY = "authUser";
+// Set by background.js when it opens this page: "access" or "sign-in".
+const NOTICE_KEY = "optionsNotice";
 const FALLBACK_ORIGIN = "http://127.0.0.1:8000";
 const TEST_TIMEOUT_MS = 8_000;
 
@@ -55,6 +58,14 @@ function normalizeOrigin(value) {
     return "";
   }
   return parsed.origin + parsed.pathname.replace(/\/$/, "");
+}
+
+async function hasAccess(origin) {
+  try {
+    return await chrome.permissions.contains({ origins: [`${new URL(origin).origin}/*`] });
+  } catch (_) {
+    return false;
+  }
 }
 
 async function storedAuth() {
@@ -106,6 +117,33 @@ async function loadSettings() {
   await showAccount(input.value);
 }
 
+/** Say why the toolbar icon opened this page, once. */
+async function showNotice() {
+  let notice = "";
+  try {
+    notice = (await chrome.storage.session.get(NOTICE_KEY))[NOTICE_KEY] || "";
+    await chrome.storage.session.remove(NOTICE_KEY);
+  } catch (_) {
+    return;
+  }
+  if (notice === "sign-in") {
+    setStatus(
+      "The page was not sent: the server needs you to sign in. Enter your username and " +
+      "password, save, then send the page again.",
+      "warn",
+    );
+    // The saved sign-in, if any, no longer works.
+    account.hidden = true;
+    usernameInput.focus();
+  } else if (notice === "access") {
+    setStatus(
+      "The page was not sent: Chrome has not allowed the extension to reach this server. " +
+      "Click Save and allow access, then send the page again.",
+      "warn",
+    );
+  }
+}
+
 async function fetchWithTimeout(url, init) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TEST_TIMEOUT_MS);
@@ -122,6 +160,34 @@ function describeFetchError(error) {
     : (error && error.message) || "unknown error";
 }
 
+async function readJson(response) {
+  try {
+    return await response.json();
+  } catch (_) {
+    return null;
+  }
+}
+
+/** The server's own message, or a plain sentence when a proxy answered instead. */
+function serverError(status, data) {
+  if (data && typeof data.error === "string" && data.error.trim()) {
+    return data.error.trim();
+  }
+  if (status === 404) {
+    return "Wisdom Extractor was not found at this address. Check it, including any path such as /wisdom.";
+  }
+  if (status === 429) {
+    return "The server is busy. Wait a minute, then try again.";
+  }
+  if (status === 502 || status === 503 || status === 504) {
+    return "Wisdom Extractor is not running right now. Wait a minute, then try again.";
+  }
+  return `The server gave an unexpected answer (HTTP ${status}). Check the address, then try again.`;
+}
+
+const NOT_WISDOM = "The server did not answer like Wisdom Extractor. Check the address, " +
+  "including any path such as /wisdom.";
+
 /** Exchange the username and password for a token; returns an error message or "". */
 async function signIn(origin, username, password) {
   let response;
@@ -134,16 +200,14 @@ async function signIn(origin, username, password) {
   } catch (error) {
     return `Could not reach ${origin} to sign in (${describeFetchError(error)}).`;
   }
-  let data = null;
-  try {
-    data = await response.json();
-  } catch (_) {
-    data = null;
-  }
+  const data = await readJson(response);
   if (!response.ok) {
-    return (data && data.error) || `Sign-in failed with HTTP ${response.status}.`;
+    return serverError(response.status, data);
   }
-  if (!data || !data.token) {
+  if (!data) {
+    return NOT_WISDOM;
+  }
+  if (!data.token) {
     // The server does not require sign-in; nothing to store.
     await chrome.storage.local.remove([TOKEN_KEY, TOKEN_SERVER_KEY, TOKEN_USER_KEY]);
     return "";
@@ -154,6 +218,22 @@ async function signIn(origin, username, password) {
     [TOKEN_USER_KEY]: username,
   });
   return "";
+}
+
+/** Ask the server to end a session. Best effort: older servers answer 404. */
+async function revokeToken(server, token) {
+  if (!server || !token || !(await hasAccess(server))) {
+    return;
+  }
+  try {
+    await fetchWithTimeout(`${server}/api/logout`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: "{}",
+    });
+  } catch (_) {
+    // The token is already forgotten here, and it expires on the server.
+  }
 }
 
 async function testConnection(origin, seq) {
@@ -172,11 +252,15 @@ async function testConnection(origin, seq) {
       );
       return;
     }
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`);
-    }
-    await response.json();
+    const data = await readJson(response);
     if (seq !== saveSeq) {
+      return;
+    }
+    if (!response.ok || !data) {
+      setStatus(
+        `Saved, but the connection check failed. ${response.ok ? NOT_WISDOM : serverError(response.status, data)}`,
+        "warn",
+      );
       return;
     }
     setStatus(`Saved. Connected to ${origin}.`, "ok");
@@ -281,9 +365,18 @@ resetButton.addEventListener("click", () => {
 });
 
 signOutButton.addEventListener("click", async () => {
+  saveSeq += 1;
+  const stored = await storedAuth();
   await chrome.storage.local.remove([TOKEN_KEY, TOKEN_SERVER_KEY, TOKEN_USER_KEY]);
   await showAccount(normalizeOrigin(input.value));
   setStatus("Signed out. Pages will not be sent until you sign in again.", "ok");
+  await revokeToken(stored[TOKEN_SERVER_KEY], stored[TOKEN_KEY]);
 });
 
-void loadSettings();
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "session" && changes[NOTICE_KEY] && changes[NOTICE_KEY].newValue) {
+    void showNotice();
+  }
+});
+
+void loadSettings().then(showNotice);

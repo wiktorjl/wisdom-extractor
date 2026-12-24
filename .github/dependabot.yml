@@ -1,0 +1,13 @@
+version: 2
+updates:
+  # The commit pins in .github/workflows.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+
+  # The base image in the Containerfile.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly

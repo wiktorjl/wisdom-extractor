@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import chat  # noqa: E402
 import history  # noqa: E402
+import jobs  # noqa: E402
 import summarize_article  # noqa: E402
 import web_ui  # noqa: E402
 
@@ -169,7 +170,7 @@ class ChatTests(unittest.TestCase):
     def test_answer_past_the_time_limit_is_an_error(self):
         self.client = FakeChatClient(gate=threading.Event())
         self.addCleanup(self.client.gate.set)
-        with mock.patch.object(web_ui, "_job_timeout", return_value=0.05):
+        with mock.patch.object(jobs, "job_timeout", return_value=0.05):
             self.ask("Slow?")
         self.assertIn("did not finish", self.wait()["pending"]["error"])
 

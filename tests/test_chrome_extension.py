@@ -26,6 +26,7 @@ class ChromeExtensionTests(unittest.TestCase):
         self.assertIn("scripting", manifest["permissions"])
         self.assertIn("storage", manifest["permissions"])
         self.assertNotIn("tabs", manifest["permissions"])
+        self.assertEqual(set(manifest["permissions"]), {"activeTab", "scripting", "storage"})
         self.assertNotIn("default_popup", manifest["action"])
         self.assertTrue(any("127.0.0.1:8000" in host
                             for host in manifest["host_permissions"]))
@@ -95,12 +96,13 @@ class ChromeExtensionTests(unittest.TestCase):
 
 @unittest.skipUnless(NODE, "node is not installed")
 class ExtensionServerAuthTests(unittest.TestCase):
-    """Run postSummary() with stubbed chrome.* and fetch."""
+    """Run background.js and options.js with stubbed chrome.*, DOM and fetch."""
 
     @classmethod
     def setUpClass(cls):
         completed = subprocess.run(
-            [NODE, str(AUTH_HARNESS), str(EXTENSION / "background.js")],
+            [NODE, str(AUTH_HARNESS), str(EXTENSION / "background.js"),
+             str(EXTENSION / "options.js")],
             capture_output=True, text=True, timeout=30, check=True,
         )
         cls.data = json.loads(completed.stdout)
@@ -129,6 +131,85 @@ class ExtensionServerAuthTests(unittest.TestCase):
             "http://orca:8000", "https://box.ts.net/wisdom", "https://box.ts.net/a/b",
             "", "", "", "",
         ])
+
+    def test_truncates_without_splitting_an_emoji(self):
+        self.assertEqual(self.data["truncated"], ["abc", "abcd…", "abc…"])
+
+    def test_a_sent_page_resets_the_tooltip_and_leaves_options_closed(self):
+        result = self.data["clickSent"]
+        self.assertEqual([tone for _text, tone in result["toasts"]], ["pending", "success"])
+        self.assertEqual(result["titles"], [{"tabId": 7, "title": "Default title"}])
+        self.assertEqual(result["optionsOpened"], 0)
+
+    def test_problems_fixed_in_options_open_that_page(self):
+        for scenario, notice, requests in (
+            ("clickUnauthorized", "sign-in", 1),
+            # Without the host permission nothing may be sent at all.
+            ("clickNoAccess", "access", 0),
+        ):
+            with self.subTest(scenario=scenario):
+                result = self.data[scenario]
+                self.assertEqual(result["optionsOpened"], 1)
+                self.assertEqual(result["notice"], notice)
+                self.assertEqual(result["toasts"][-1][1], "error")
+                self.assertEqual(len(result["fetch"]), requests)
+
+    def test_a_page_that_cannot_be_scripted_explains_itself_in_the_tooltip(self):
+        result = self.data["clickNotScriptable"]
+        self.assertEqual(result["badges"][-1], "!")
+        self.assertEqual(result["titles"][-1]["tabId"], 7)
+        self.assertIn("does not allow extensions to read this page", result["titles"][-1]["title"])
+        self.assertEqual((result["fetch"], result["optionsOpened"]), ([], 0))
+
+    def test_server_errors_reach_the_reader(self):
+        for scenario, message in (
+            ("clickBusy", "Too many summaries."),
+            ("clickProxyError", "not running right now"),
+            ("clickProxyTooLarge", "too long"),
+            ("clickOtherApp", "did not answer like Wisdom Extractor"),
+        ):
+            with self.subTest(scenario=scenario):
+                text, tone = self.data[scenario]["toasts"][-1]
+                self.assertEqual(tone, "error")
+                self.assertIn(message, text)
+                self.assertEqual(self.data[scenario]["optionsOpened"], 0)
+
+    def test_sign_out_revokes_the_token_and_always_forgets_it(self):
+        for scenario in ("signOut", "signOutOldServer", "signOutOffline", "signOutNoAccess"):
+            with self.subTest(scenario=scenario):
+                result = self.data[scenario]
+                self.assertEqual(result["storage"], {"serverOrigin": "https://box.ts.net/wisdom"})
+                self.assertTrue(result["accountHidden"])
+                self.assertIn("Signed out", result["status"])
+        self.assertEqual(self.data["signOut"]["fetch"], [{
+            "url": "https://box.ts.net/wisdom/api/logout",
+            "method": "POST",
+            "headers": {"Content-Type": "application/json", "Authorization": "Bearer tok"},
+            "body": "{}",
+        }])
+        self.assertEqual(self.data["signOutNoAccess"]["fetch"], [])
+
+    def test_options_page_says_why_it_was_opened_once(self):
+        sign_in = self.data["signInNotice"]
+        self.assertIn("needs you to sign in", sign_in["status"])
+        self.assertTrue(sign_in["usernameFocused"])
+        self.assertTrue(sign_in["accountHidden"])
+        self.assertIn("has not allowed", self.data["accessNotice"]["status"])
+        self.assertEqual(sign_in["session"], {})
+        self.assertEqual(self.data["noNotice"]["status"], "")
+        self.assertFalse(self.data["noNotice"]["accountHidden"])
+
+    def test_options_page_sign_in_and_its_errors(self):
+        result = self.data["signIn"]
+        self.assertEqual([call["url"] for call in result["fetch"]],
+                         ["http://orca:8000/api/login", "http://orca:8000/api/config"])
+        self.assertEqual(result["storage"]["authToken"], "new")
+        self.assertNotIn("pw", result["storage"].values())
+        self.assertIn("Connected", result["status"])
+        self.assertIn("Too many failed sign-ins.", self.data["signInRefused"]["status"])
+        self.assertIn("not running right now", self.data["signInProxyError"]["status"])
+        self.assertIn("did not answer like Wisdom Extractor", self.data["saveOtherApp"]["status"])
+        self.assertEqual(self.data["saveNoAccess"]["fetch"], [])
 
 
 @unittest.skipUnless(NODE, "node is not installed")

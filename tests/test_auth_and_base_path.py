@@ -16,6 +16,9 @@ from http.server import ThreadingHTTPServer
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import auth  # noqa: E402
+import pages  # noqa: E402
+import server_urls  # noqa: E402
 import web_ui  # noqa: E402
 
 SECRET = b"s" * 32
@@ -28,17 +31,17 @@ class BasePathTests(unittest.TestCase):
             ("wisdom/", "/wisdom/"), ("/apps/wisdom-x_1", "/apps/wisdom-x_1/"),
         ):
             with self.subTest(value=value):
-                self.assertEqual(web_ui.normalize_base_path(value), expected)
+                self.assertEqual(server_urls.normalize_base_path(value), expected)
 
     def test_rejects_bad_or_ambiguous_prefixes(self):
         for value in ("/a b", "/wis.dom", "/../x", "//x", "/x?y", "/api", "/API/x",
                       "/healthz", "/login", "/types", "/extension"):
             with self.subTest(value=value):
                 with self.assertRaises(ValueError):
-                    web_ui.normalize_base_path(value)
+                    server_urls.normalize_base_path(value)
 
     def test_strips_only_whole_prefix_segments(self):
-        strip = web_ui._strip_base_path
+        strip = server_urls.strip_base_path
         self.assertEqual(strip("/wisdom/api/x?y=1", "/wisdom/"), "/api/x?y=1")
         self.assertEqual(strip("/wisdom", "/wisdom/"), "/")
         self.assertEqual(strip("/wisdom?x", "/wisdom/"), "/?x")
@@ -47,19 +50,19 @@ class BasePathTests(unittest.TestCase):
         self.assertEqual(strip("/api/x", "/"), "/api/x")
 
     def test_server_urls_may_carry_a_path(self):
-        self.assertEqual(web_ui._valid_server_url("https://h.ts.net/wisdom/"),
+        self.assertEqual(server_urls.valid_server_url("https://h.ts.net/wisdom/"),
                          "https://h.ts.net/wisdom")
-        self.assertEqual(web_ui._valid_server_url("http://127.0.0.1:4000"),
+        self.assertEqual(server_urls.valid_server_url("http://127.0.0.1:4000"),
                          "http://127.0.0.1:4000")
         for value in ("https://h/wis dom", "https://h/a?b", "javascript:x",
                       "https://u:p@h/x", "https://h/a/../b"):
             with self.subTest(value=value):
-                self.assertIsNone(web_ui._valid_server_url(value))
+                self.assertIsNone(server_urls.valid_server_url(value))
 
 
 class AuthTokenTests(unittest.TestCase):
     def setUp(self):
-        self.auth = web_ui.Auth("reader", "correct horse", SECRET, ttl=100)
+        self.auth = auth.Auth("reader", "correct horse", SECRET, ttl=100)
 
     def test_checks_both_username_and_password(self):
         self.assertTrue(self.auth.check("reader", "correct horse"))
@@ -81,49 +84,77 @@ class AuthTokenTests(unittest.TestCase):
 
     def test_changing_credentials_or_secret_signs_everyone_out(self):
         token, _ = self.auth.issue(now=1000)
-        self.assertFalse(web_ui.Auth("reader", "new pass", SECRET, ttl=100).verify(token, now=1000))
-        self.assertFalse(web_ui.Auth("reader", "correct horse", b"t" * 32, ttl=100)
+        self.assertFalse(auth.Auth("reader", "new pass", SECRET, ttl=100).verify(token, now=1000))
+        self.assertFalse(auth.Auth("reader", "correct horse", b"t" * 32, ttl=100)
                          .verify(token, now=1000))
-        self.assertTrue(web_ui.Auth("reader", "correct horse", SECRET, ttl=100)
+        self.assertTrue(auth.Auth("reader", "correct horse", SECRET, ttl=100)
                         .verify(token, now=1000))
 
     def test_rate_limits_failures_per_client(self):
-        for _ in range(web_ui.LOGIN_MAX_FAILURES):
+        for _ in range(auth.LOGIN_MAX_FAILURES):
             self.assertEqual(self.auth.retry_after("a", now=0), 0)
             self.auth.record_failure("a", now=0)
         self.assertGreater(self.auth.retry_after("a", now=1), 0)
         self.assertEqual(self.auth.retry_after("b", now=1), 0)
-        self.assertEqual(self.auth.retry_after("a", now=web_ui.LOGIN_WINDOW_SECONDS + 1), 0)
+        self.assertEqual(self.auth.retry_after("a", now=auth.LOGIN_WINDOW_SECONDS + 1), 0)
         self.auth.record_failure("c", now=0)
         self.auth.clear_failures("c")
         self.assertEqual(self.auth._failures.get("c"), None)
 
+    def test_one_ipv6_network_counts_as_one_client(self):
+        for host in range(auth.LOGIN_MAX_FAILURES):
+            self.auth.record_failure(f"2001:db8::{host:x}", now=0)
+        self.assertGreater(self.auth.retry_after("2001:db8::ffff", now=1), 0)
+        self.assertEqual(self.auth.retry_after("2001:db8:0:1::1", now=1), 0)
+
+    def test_revoked_tokens_stay_revoked_after_a_restart(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "revoked-sessions.json")
+            first = auth.Auth("reader", "correct horse", SECRET, ttl=100, revoked_path=path)
+            token, _ = first.issue(now=1000)
+            other, _ = first.issue(now=1000)
+            first.revoke("junk", now=1000)
+            self.assertFalse(path.exists())
+            first.revoke(token, now=1000)
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            second = auth.Auth("reader", "correct horse", SECRET, ttl=100, revoked_path=path)
+            self.assertFalse(second.verify(token, now=1000))
+            self.assertTrue(second.verify(other, now=1000))
+            # Expired ones are forgotten.
+            later, _ = second.issue(now=2000)
+            second.revoke(later, now=2000)
+            self.assertEqual(len(json.loads(path.read_text())), 1)
+
     def test_requires_both_settings(self):
         with mock.patch.dict(os.environ, {"WISDOM_USERNAME": "reader"}, clear=True):
             with self.assertRaises(ValueError):
-                web_ui.auth_from_env()
+                auth.auth_from_env()
         with mock.patch.dict(os.environ, {}, clear=True):
-            self.assertIsNone(web_ui.auth_from_env())
+            self.assertIsNone(auth.auth_from_env())
 
     def test_session_key_file_is_created_private_and_reused(self):
         with tempfile.TemporaryDirectory() as tmp:
             env = {"WISDOM_EXTRACTOR_HISTORY": os.path.join(tmp, "data", "history.json")}
             with mock.patch.dict(os.environ, env, clear=True):
-                first = web_ui.load_session_secret()
-                second = web_ui.load_session_secret()
+                first = auth.load_session_secret()
+                second = auth.load_session_secret()
             key_file = Path(tmp, "data", "session.key")
             self.assertEqual(first, second)
             self.assertEqual(len(first), 32)
             self.assertEqual(key_file.stat().st_mode & 0o777, 0o600)
             with mock.patch.dict(os.environ, {**env, "WISDOM_SESSION_SECRET": "abc"}, clear=True):
-                self.assertEqual(web_ui.load_session_secret(), b"abc")
+                self.assertEqual(auth.load_session_secret(), b"abc")
 
 
 class MainTests(unittest.TestCase):
     def run_main(self, argv, env):
+        data = tempfile.TemporaryDirectory()
+        self.addCleanup(data.cleanup)
+        # main() writes beside the history file; keep it out of the real home directory.
+        env = {"WISDOM_EXTRACTOR_HISTORY": os.path.join(data.name, "history.json"), **env}
         with mock.patch.object(web_ui.summarize_article, "load_dotenv"), \
                 mock.patch.dict(os.environ, env, clear=True), \
-                mock.patch.object(web_ui, "ThreadingHTTPServer") as server, \
+                mock.patch.object(web_ui, "Server") as server, \
                 mock.patch("sys.stderr", new_callable=io.StringIO) as stderr, \
                 mock.patch("sys.stdout", new_callable=io.StringIO):
             server.return_value.serve_forever.side_effect = KeyboardInterrupt
@@ -168,7 +199,7 @@ class AuthServerTests(unittest.TestCase):
         cls.env.start()
         cls.handler = type("TestHandler", (web_ui.Handler,), {
             "base_path": "/wisdom/",
-            "auth": web_ui.Auth("reader", "correct horse", SECRET),
+            "auth": auth.Auth("reader", "correct horse", SECRET),
             "trust_proxy": True,
         })
         cls.server = ThreadingHTTPServer(("127.0.0.1", 0), cls.handler)
@@ -247,7 +278,7 @@ class AuthServerTests(unittest.TestCase):
         self.assertIn('name="next" value="types"', page)
         self.assertIn('href="favicon.svg"', page)
         self.assertNotIn("__BRAND_MARK__", page)
-        self.assertIn(web_ui.BRAND_MARK_SVG, page)
+        self.assertIn(pages.BRAND_MARK_SVG, page)
         for asset in ("/wisdom/theme.css", "/wisdom/favicon.svg", "/wisdom/apple-touch-icon.png"):
             status, _, _ = self.request("GET", asset)
             self.assertEqual(status, 200, asset)
@@ -287,7 +318,7 @@ class AuthServerTests(unittest.TestCase):
         self.assertEqual(status, 401)
         self.assertNotIn("Set-Cookie", headers)
         self.assertIn("Wrong username or password", body.decode("utf-8"))
-        for _ in range(web_ui.LOGIN_MAX_FAILURES - 1):
+        for _ in range(auth.LOGIN_MAX_FAILURES - 1):
             self.login(password="nope")
         status, _, body = self.login()  # even the right password waits
         self.assertEqual(status, 429)
@@ -339,11 +370,28 @@ class AuthServerTests(unittest.TestCase):
             {"Content-Type": "application/json", "Origin": "chrome-extension://abcdef"})
         self.assertEqual(status, 401)
 
-    def test_extension_preflight_allows_the_authorization_header(self):
-        status, headers, _ = self.request("OPTIONS", "/wisdom/api/summarize", headers={
-            "Origin": "chrome-extension://abcdef", "Access-Control-Request-Method": "POST"})
-        self.assertEqual(status, 204)
-        self.assertIn("Authorization", headers["Access-Control-Allow-Headers"])
+    def test_signing_out_ends_the_session_everywhere(self):
+        cookie = self.session_cookie()
+        self.assertEqual(self.request("GET", "/wisdom/api/config", headers={"Cookie": cookie})[0], 200)
+        self.request("POST", "/wisdom/logout", headers={"Cookie": cookie, "Origin": f"http://{self.host}"})
+        self.assertEqual(self.request("GET", "/wisdom/api/config", headers={"Cookie": cookie})[0], 401)
+
+        token, _ = self.handler.auth.issue()
+        headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json",
+                   "Origin": "chrome-extension://abcdef"}
+        self.assertEqual(self.request("POST", "/wisdom/api/logout", "{}", headers)[0], 200)
+        self.assertEqual(self.request("POST", "/wisdom/api/logout", "{}", headers)[0], 401)
+
+    def test_sign_in_bodies_are_small(self):
+        status, _, _ = self.request("POST", "/wisdom/api/login", "[" + "{}," * 20_000 + "{}]",
+                                    {"Content-Type": "application/json"})
+        self.assertEqual(status, 413)
+
+    def test_failed_sign_in_keeps_the_username(self):
+        status, _, body = self.login(username='re"ader', password="wrong")
+        self.assertEqual(status, 401)
+        self.assertNotIn('re"ader', body.decode("utf-8"))
+        self.assertIn("re&quot;ader", body.decode("utf-8"))
 
     def test_extension_download_points_at_the_prefixed_server(self):
         cookie = {"Cookie": self.session_cookie()}
@@ -363,7 +411,8 @@ class AuthServerTests(unittest.TestCase):
 
         requested = "https://box.tail.ts.net/wisdom/"
         status, _, archive = self.request(
-            "GET", "/wisdom/extension/download?origin=" + quote(requested, safe=""), headers=cookie)
+            "GET", "/wisdom/extension/download?origin=" + quote(requested, safe=""),
+            headers={**cookie, "Sec-Fetch-Site": "same-origin"})
         with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
             background = bundle.read("wisdom-extractor-chrome/background.js").decode("utf-8")
             manifest = json.loads(bundle.read("wisdom-extractor-chrome/manifest.json"))

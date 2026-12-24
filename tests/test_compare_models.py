@@ -57,6 +57,17 @@ class CompareModelsTests(unittest.TestCase):
         self.assertIsNone(sources[1]["baseline"])
         self.assertEqual(sources[1]["context"], "A transcript.")
 
+    def test_damaged_history_values_do_not_stop_the_comparison(self):
+        entry = {"status": "done", "title": "Odd", "markdown": "# x", "duration_seconds": "fast",
+                 "cost_usd": float("nan"), "source_payload": {"text": "Half a character \ud83d."}}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "history.json"
+            path.write_text(json.dumps([entry, "x", {"source_payload": {"segments": 5}}]), encoding="utf-8")
+            sources = cm.load_sources(path)
+        self.assertEqual([s["text"] for s in sources], ["Half a character \ufffd."])
+        self.assertIsNone(sources[0]["baseline"]["seconds"])
+        self.assertIsNone(sources[0]["baseline"]["cost"])
+
     def test_run_writes_report_summaries_and_results(self):
         clients = []
 

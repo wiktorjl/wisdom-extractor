@@ -1,5 +1,6 @@
 from pathlib import Path
 import sys
+import time
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -70,10 +71,18 @@ class NormalizeCuesTests(unittest.TestCase):
             "[Speaker 2] and then",
         ])
 
+    def test_long_rows_of_music_notes_are_fast(self):
+        notes = "♪" * 1990
+        started = time.monotonic()
+        cues = yt.normalize_cues([cue(0, notes + " la"), cue(1, notes), cue(2, "♪ " * 900 + "la"),
+                                  cue(3, "♪ [Music] (laughs)♫")])
+        self.assertLess(time.monotonic() - started, 1)
+        self.assertEqual([c["start_ms"] for c in cues], [0, 2])
+
     def test_rejects_malformed_cues(self):
         for raw in (
             None, [], "text", [5], [{"text": 5}], [{"start_ms": 0}],
-            [cue(-1, "x")], [cue(True, "x")], [cue(float("nan"), "x")],
+            [cue(-1, "x")], [cue(10 ** 400, "x")], [cue(True, "x")], [cue(float("nan"), "x")],
             [cue(0, "x", duration=-5)], [cue(0, "x" * (yt.MAX_CUE_CHARS + 1))],
             [cue(0, "[Music]")],
         ):
