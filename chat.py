@@ -8,16 +8,36 @@ leaves the saved conversation as it was.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import math
+import os
 import threading
 import time
 from typing import Any
 
 import history
+import summarize_article
 
 MAX_QUESTION_CHARS = 4_000
 # Earlier questions and answers sent with a new question. The rest stay saved.
 CONTEXT_MESSAGES = 20
+
+
+@dataclass(frozen=True)
+class Level:
+    label: str
+    reasoning: str  # OpenRouter reasoning effort
+    hint: str
+
+
+# How hard the model works on an answer. CHAT_MODEL_<LEVEL> can also give a
+# level its own model, for models and providers without a thinking setting.
+LEVELS: dict[str, Level] = {
+    "fast": Level("Fast", "none", "Answers right away"),
+    "balanced": Level("Balanced", "low", "Thinks briefly first"),
+    "smart": Level("Smart", "high", "Thinks longer; slower and costs more"),
+}
+DEFAULT_LEVEL = "fast"
 
 _turns: dict[str, "Turn"] = {}  # history entry id -> its unfinished or failed question
 _lock = threading.Lock()
@@ -36,6 +56,38 @@ def clean_question(value: Any) -> str:
     if len(question) > MAX_QUESTION_CHARS:
         raise ValueError(f"A question can be at most {MAX_QUESTION_CHARS:,} characters.")
     return question
+
+
+def clean_level(value: Any) -> str:
+    if value is None:
+        return DEFAULT_LEVEL
+    if not isinstance(value, str) or value not in LEVELS:
+        raise ValueError("level must be one of: " + ", ".join(LEVELS) + ".")
+    return value
+
+
+def client_options(level: str) -> dict[str, str | None]:
+    """The model and reasoning effort for a level, as client_from_env takes them."""
+    model = (os.environ.get(f"CHAT_MODEL_{level.upper()}") or "").strip()
+    return {"model": model or None, "reasoning": LEVELS[level].reasoning}
+
+
+def available_levels() -> list[dict[str, str]]:
+    """The levels that differ from each other with the current settings.
+
+    Without a thinking setting or a model of its own, a level would only repeat
+    another one, so it is left out.
+    """
+    levels, seen = [], set()
+    for key, level in LEVELS.items():
+        try:
+            client = summarize_article.client_from_env(**client_options(key))
+        except summarize_article.SummarizerConfigError:
+            continue
+        if client._reasoning_key not in seen:
+            seen.add(client._reasoning_key)
+            levels.append({"id": key, "hint": level.hint, "model": client.model})
+    return levels
 
 
 def system_prompt(entry: dict[str, Any], source: dict[str, Any] | None) -> str:
@@ -85,9 +137,10 @@ class Turn:
     """One question and the answer being written for it."""
 
     def __init__(self, entry: dict[str, Any], source: dict[str, Any] | None,
-                 question: str, client: Any, timeout: float):
+                 question: str, client: Any, timeout: float, level: str = DEFAULT_LEVEL):
         self.entry_id = entry["id"]
         self.question = question
+        self.level = level
         self.client = client
         self.timeout = timeout
         self.system = system_prompt(entry, source)
@@ -100,9 +153,10 @@ class Turn:
 
     def snapshot(self) -> dict[str, Any]:
         if self.error is not None:
-            return {"status": "error", "question": self.question, "error": self.error}
-        return {"status": "running", "question": self.question, "draft": self.draft,
-                "elapsed": round(time.monotonic() - self.started, 1)}
+            return {"status": "error", "question": self.question, "level": self.level,
+                    "error": self.error}
+        return {"status": "running", "question": self.question, "level": self.level,
+                "draft": self.draft, "elapsed": round(time.monotonic() - self.started, 1)}
 
     def _streamed(self, text: str) -> None:
         self.draft = text
@@ -140,12 +194,13 @@ class Turn:
                 self.error = error
                 self.system, self.earlier = "", []  # may hold a whole article
                 return
-            history.append_chat(self.entry_id, self.question, answer, cost_usd=self._cost())
+            history.append_chat(self.entry_id, self.question, answer,
+                                cost_usd=self._cost(), level=self.level)
             del _turns[self.entry_id]
 
 
 def start(entry: dict[str, Any], source: dict[str, Any] | None,
-          question: str, client: Any, timeout: float) -> None:
+          question: str, client: Any, timeout: float, level: str = DEFAULT_LEVEL) -> None:
     """Start answering a question. It replaces an earlier one that failed."""
     with _lock:
         running = _turns.get(entry["id"])
@@ -153,7 +208,7 @@ def start(entry: dict[str, Any], source: dict[str, Any] | None,
             raise ChatBusyError("Wait for the current answer to finish.")
         # Re-read under the lock: an answer may have been saved since the caller looked.
         entry = {**entry, "chat": history.chat(entry["id"]) or []}
-        turn = Turn(entry, source, question, client, timeout)
+        turn = Turn(entry, source, question, client, timeout, level)
         _turns[entry["id"]] = turn
     turn.thread.start()
 

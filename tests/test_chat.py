@@ -50,8 +50,9 @@ class ChatTests(unittest.TestCase):
         self.addCleanup(env.stop)
         self.addCleanup(chat._turns.clear)
         self.client = FakeChatClient()
+        self.client_options = []
         handler = type("ChatHandler", (web_ui.Handler,), {
-            "client_factory": staticmethod(lambda: self.client)})
+            "client_factory": staticmethod(self.make_client)})
         server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
         thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
         thread.start()
@@ -60,6 +61,10 @@ class ChatTests(unittest.TestCase):
         self.addCleanup(server.shutdown)
         self.base = f"http://127.0.0.1:{server.server_port}"
         self.entry_id = self.add_summary()
+
+    def make_client(self, **options):
+        self.client_options.append(options)
+        return self.client
 
     def add_summary(self, source={"text": "Full text about the waggle dance."}):
         return history.add(
@@ -149,7 +154,8 @@ class ChatTests(unittest.TestCase):
         self.client = FakeChatClient(error=summarize_article.SummarizerError("Provider down"))
         self.ask("Why?")
         state = self.wait()
-        self.assertEqual(state["pending"], {"status": "error", "question": "Why?", "error": "Provider down"})
+        self.assertEqual(state["pending"], {"status": "error", "question": "Why?", "level": "fast",
+                                            "error": "Provider down"})
         self.assertEqual(state["messages"], [])
         self.client = FakeChatClient(answer="   ")
         self.ask("Why?")
@@ -209,6 +215,20 @@ class ChatTests(unittest.TestCase):
         self.assertEqual(self.ask("Why?", entry_id="missing")[0], 404)
         self.assertEqual(self.client.calls, [])
 
+    def test_level_sets_the_model_and_effort_and_is_saved_with_the_answer(self):
+        path = f"/api/history/{self.entry_id}/chat"
+        with mock.patch.dict(os.environ, {"CHAT_MODEL_SMART": " big-model "}):
+            status, _ = self.request("POST", path, {"message": "Why?", "level": "smart"})
+        self.assertEqual(status, 202)
+        self.assertEqual(self.wait()["messages"][1]["level"], "smart")
+        self.ask("Quick?")  # no level given
+        self.assertEqual(self.wait()["messages"][3]["level"], "fast")
+        self.assertEqual(self.client_options, [{"model": "big-model", "reasoning": "high"},
+                                               {"model": None, "reasoning": "none"}])
+        for level in ("genius", 3, ["smart"]):
+            with self.subTest(level=level):
+                self.assertEqual(self.request("POST", path, {"message": "Why?", "level": level})[0], 400)
+
     def test_other_sites_cannot_chat(self):
         for origin in ("https://evil.example", "chrome-extension://abc"):
             with self.subTest(origin=origin):
@@ -218,7 +238,7 @@ class ChatTests(unittest.TestCase):
         self.assertEqual(self.client.calls, [])
 
     def test_missing_api_key_is_reported(self):
-        def unconfigured():
+        def unconfigured(**options):
             raise summarize_article.SummarizerConfigError("Needs a key")
 
         with mock.patch.object(web_ui.Handler, "client_factory", staticmethod(unconfigured)):
@@ -229,6 +249,29 @@ class ChatTests(unittest.TestCase):
             self.addCleanup(server.shutdown)
             self.base = f"http://127.0.0.1:{server.server_port}"
             self.assertEqual(self.ask("Hi?"), (503, {"error": "Needs a key"}))
+
+
+class ChatLevelTests(unittest.TestCase):
+    def levels(self, **env):
+        with mock.patch.dict(os.environ, env, clear=True):
+            return [(level["id"], level["model"]) for level in chat.available_levels()]
+
+    def test_openrouter_offers_every_level(self):
+        self.assertEqual(self.levels(OPENROUTER_API_KEY="k", SUMMARIZER_MODEL="m"),
+                         [("fast", "m"), ("balanced", "m"), ("smart", "m")])
+
+    def test_levels_that_would_be_identical_are_hidden(self):
+        self.assertEqual(self.levels(OPENAI_API_KEY="k", SUMMARIZER_MODEL="m"), [("fast", "m")])
+        self.assertEqual(self.levels(OPENAI_API_KEY="k", SUMMARIZER_MODEL="m", CHAT_MODEL_SMART="big"),
+                         [("fast", "m"), ("smart", "big")])
+        self.assertEqual(self.levels(), [])
+
+    def test_effort_overrides_the_summarizer_setting_on_openrouter_only(self):
+        with mock.patch.dict(os.environ, {"OPENROUTER_API_KEY": "k", "SUMMARIZER_REASONING": "low"}, clear=True):
+            self.assertEqual(summarize_article.client_from_env(reasoning="high").reasoning, "high")
+            self.assertEqual(summarize_article.client_from_env().reasoning, "low")
+        with mock.patch.dict(os.environ, {"OPENAI_API_KEY": "k"}, clear=True):
+            self.assertIsNone(summarize_article.client_from_env(reasoning="high").reasoning)
 
 
 class ChatHistoryTests(unittest.TestCase):

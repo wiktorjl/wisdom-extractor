@@ -2074,7 +2074,13 @@ PAGE = r"""<!doctype html>
     background: var(--accent-soft); border: 1px solid var(--accent-border);
   }
   .chat-msg.waiting { color: var(--muted); animation: pulse 1.4s ease-in-out infinite; }
-  .chat-cost { display: block; margin-top: 3px; color: var(--muted); font: 500 11px/1.4 var(--font-mono); }
+  .chat-level { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; margin-top: 10px; font-size: 12.5px; color: var(--muted); }
+  .chat-level label { font-weight: 600; color: var(--ink-soft); }
+  .chat-level select {
+    height: 30px; padding: 0 8px; border-radius: 9px; border: 1px solid var(--border);
+    background: var(--surface-2); color: var(--ink); font: 600 12.5px/1 var(--font-sans);
+  }
+  .chat-meta { display: block; margin-top: 3px; color: var(--muted); font: 500 11px/1.4 var(--font-mono); }
   .chat .error { margin: 0 0 12px; }
   .chat .retry { margin: 0 0 14px; }
   .chat-form { display: flex; align-items: flex-end; gap: 10px; margin-top: 14px; }
@@ -2277,6 +2283,11 @@ PAGE = r"""<!doctype html>
             </div>
             <button class="primary" id="chat-send" type="submit">Ask</button>
           </form>
+          <div class="chat-level" id="chat-level-row" hidden>
+            <label for="chat-level">Intelligence</label>
+            <select id="chat-level" aria-describedby="chat-level-hint"></select>
+            <span id="chat-level-hint"></span>
+          </div>
         </section>
       </section>
     </div>
@@ -2308,6 +2319,10 @@ PAGE = r"""<!doctype html>
   var chatToken = 0;
   var chatTimer = null;
   var chatSignature = "";
+  var CHAT_LEVEL_LABELS = __CHAT_LEVEL_LABELS__;
+  var CHAT_LEVEL_KEY = "wisdom-chat-level";
+  var chatLevels = [];  // the levels this server offers, from api/config
+  var chatLevel = null;  // the open chat's level
   var HISTORY_GROUPS = ["Today", "Yesterday", "This week", "Last week", "Past 30 days", "Older"];
   var DETAIL_LABELS = { brief: "Brief", detailed: "Detailed" };
   // Keep in step with history.MAX_TAG_LENGTH and history.MAX_TAGS.
@@ -2468,6 +2483,8 @@ PAGE = r"""<!doctype html>
       timing = cfg.timing || timing;
       if (!timing.average_seconds) timing.average_seconds = DEFAULT_ESTIMATE_SECONDS;
       modelReady = !!s.available;
+      chatLevels = cfg.chat_levels || [];
+      renderChatLevel();
       updateChatForm();
       setModelStatus(
         modelReady,
@@ -3056,10 +3073,49 @@ PAGE = r"""<!doctype html>
     if (changed) {
       $("chat-input").value = "";
       sizeChatInput();
+      resetChatLevel(current.chat);
     }
     $("chat").hidden = !current.id;
     chatSignature = "";
     applyChat(current.id, chatToken, current.chat || { messages: [], pending: null, has_source: true });
+  }
+
+  // A chat continues at the level it last used. A new one starts at the latest level picked.
+  function resetChatLevel(state) {
+    var used = state && ((state.pending && [state.pending]) || state.messages || []).filter(function (item) {
+      return CHAT_LEVEL_LABELS[item.level];
+    }).pop();
+    var latest = null;
+    try { latest = localStorage.getItem(CHAT_LEVEL_KEY); } catch (e) {}
+    chatLevel = used ? used.level : CHAT_LEVEL_LABELS[latest] ? latest : null;
+    renderChatLevel();
+  }
+
+  // The level to send: the open chat's, or the first one offered if it is not available.
+  function activeChatLevel() {
+    return chatLevels.find(function (level) { return level.id === chatLevel; }) || chatLevels[0] || null;
+  }
+
+  function renderChatLevel() {
+    var select = $("chat-level");
+    var active = activeChatLevel();
+    // With a single level there is nothing to choose.
+    $("chat-level-row").hidden = chatLevels.length < 2;
+    select.textContent = "";
+    chatLevels.forEach(function (level) {
+      var option = el("option", "", CHAT_LEVEL_LABELS[level.id] || level.id);
+      option.value = level.id;
+      select.appendChild(option);
+    });
+    if (active) select.value = active.id;
+    $("chat-level-hint").textContent = active ? active.hint : "";
+    select.title = active ? active.model : "";
+  }
+
+  function pickChatLevel(id) {
+    chatLevel = id;
+    try { localStorage.setItem(CHAT_LEVEL_KEY, id); } catch (e) {}
+    renderChatLevel();
   }
 
   function chatIsCurrent(id, token) {
@@ -3081,9 +3137,12 @@ PAGE = r"""<!doctype html>
     if (input.scrollHeight) input.style.height = Math.min(input.scrollHeight, 180) + "px";
   }
 
-  function chatBubble(role, text, cost) {
+  function chatBubble(role, text, message) {
     var bubble = el("div", "chat-msg " + role, text);
-    if (typeof cost === "number") bubble.appendChild(el("span", "chat-cost", money(cost)));
+    var bits = [];
+    if (message && CHAT_LEVEL_LABELS[message.level]) bits.push(CHAT_LEVEL_LABELS[message.level]);
+    if (message && typeof message.cost_usd === "number") bits.push(money(message.cost_usd));
+    if (bits.length) bubble.appendChild(el("span", "chat-meta", bits.join(" · ")));
     return bubble;
   }
 
@@ -3117,7 +3176,7 @@ PAGE = r"""<!doctype html>
       chatSignature = signature;
       $("chat-messages").textContent = "";
       messages.forEach(function (message) {
-        $("chat-messages").appendChild(chatBubble(message.role, message.content, message.cost_usd));
+        $("chat-messages").appendChild(chatBubble(message.role, message.content, message));
       });
       follow = true;
     }
@@ -3162,20 +3221,22 @@ PAGE = r"""<!doctype html>
     var id = current.id;
     var token = ++chatToken;
     var before = current.chat || { messages: [], has_source: true };
+    var active = activeChatLevel();
+    var level = active ? active.id : chatLevel;
     var show = function (pending) {
       applyChat(id, token, { messages: before.messages, has_source: before.has_source, pending: pending });
     };
-    show({ status: "running", question: question, draft: "" });
+    show({ status: "running", question: question, level: level, draft: "" });
     clearTimeout(chatTimer);  // Nothing to poll for until the server accepts the question.
     $("chat-log").scrollTop = $("chat-log").scrollHeight;
     chatRequest(id, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message: question })
+      body: JSON.stringify({ message: question, level: level })
     }).then(function (state) {
       applyChat(id, token, state);
     }).catch(function (err) {
-      show({ status: "error", question: question, error: err.message });
+      show({ status: "error", question: question, level: level, error: err.message });
     });
     return true;
   }
@@ -3197,7 +3258,9 @@ PAGE = r"""<!doctype html>
     clearTimeout(chatTimer);
     chatRequest(id, { method: "DELETE" }).then(function () {
       applyChat(id, token, { messages: [], pending: null, has_source: hasSource });
-      if (chatIsCurrent(id, token)) $("chat-input").focus();
+      if (!chatIsCurrent(id, token)) return;
+      resetChatLevel(null);
+      $("chat-input").focus();
     }).catch(function (err) {
       if (!chatIsCurrent(id, token)) return;
       applyChat(id, token, current.chat || { messages: [], pending: null, has_source: hasSource });
@@ -3560,6 +3623,7 @@ PAGE = r"""<!doctype html>
     }
   });
   $("chat-clear").addEventListener("click", clearChat);
+  $("chat-level").addEventListener("change", function () { pickChatLevel(this.value); });
   $("copy").addEventListener("click", function () {
     if (!current) return;
     copyText(current.markdown || "").then(function () {
@@ -4078,6 +4142,8 @@ class Handler(BaseHTTPRequestHandler):
                 .replace("__BASE_HREF__", html.escape(self.base_path, quote=True))
                 .replace("__BRAND_MARK__", BRAND_MARK_SVG)
                 .replace("__CHAT_MAX_CHARS__", str(chat.MAX_QUESTION_CHARS))
+                .replace("__CHAT_LEVEL_LABELS__",
+                         json.dumps({key: level.label for key, level in chat.LEVELS.items()}))
                 .replace("__SIDEBAR_SIGNOUT__", SIDEBAR_SIGNOUT if signed_in else "")
                 .replace("__NAV_SIGNOUT__", NAV_SIGNOUT if signed_in else "")
                 .replace("__DEPLOYED_AT__", html.escape(self.deployed_at))
@@ -4308,6 +4374,7 @@ class Handler(BaseHTTPRequestHandler):
     def _config(self) -> dict[str, Any]:
         return {
             "summarizer": self.summarizer_status(),
+            "chat_levels": chat.available_levels(),
             "timing": history.timing(),
             "history_count": len(_history_entries()),
         }
@@ -4497,6 +4564,7 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(request, dict):
             raise ValueError("Request body must be a JSON object.")
         question = chat.clean_question(request.get("message"))
+        level = chat.clean_level(request.get("level"))
         if _pending_entry(entry_id) is not None:
             self._json(409, {"error": "Wait for the summary to finish before asking about it."})
             return
@@ -4508,7 +4576,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(409, {"error": "Only finished summaries can be discussed."})
             return
         try:
-            chat.start(entry, _saved_source(entry), question, self.client_factory(), _job_timeout())
+            client = self.client_factory(**chat.client_options(level))
+            chat.start(entry, _saved_source(entry), question, client, _job_timeout(), level)
         except chat.ChatBusyError as exc:
             self._json(409, {"error": str(exc)})
             return

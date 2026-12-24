@@ -382,12 +382,14 @@ def chat(entry_id: str) -> list[dict[str, Any]] | None:
 
 
 def append_chat(entry_id: str, question: str, answer: str,
-                cost_usd: float | None = None) -> bool:
+                cost_usd: float | None = None, level: str | None = None) -> bool:
     """Save a question with its answer, dropping the oldest past the limit."""
     created_at = _now()
     reply: dict[str, Any] = {"role": "assistant", "content": answer, "created_at": created_at}
     if (cost := _finite_nonneg(cost_usd)) is not None:
         reply["cost_usd"] = cost
+    if level:
+        reply["level"] = level
     with _lock:
         entries = _read()
         for entry in entries:

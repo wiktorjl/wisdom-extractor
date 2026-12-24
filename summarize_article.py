@@ -409,8 +409,11 @@ def _reasoning_setting(base_url: str) -> str | None:
     return raw
 
 
-def client_from_env(model: str | None = None) -> ChatClient:
-    """Build a client from SUMMARIZER_* variables, OPENROUTER_API_KEY or OPENAI_API_KEY."""
+def client_from_env(model: str | None = None, reasoning: str | None = None) -> ChatClient:
+    """Build a client from SUMMARIZER_* variables, OPENROUTER_API_KEY or OPENAI_API_KEY.
+
+    ``reasoning`` replaces the SUMMARIZER_REASONING effort (OpenRouter only).
+    """
     env = os.environ
     base_override = (env.get("SUMMARIZER_BASE_URL") or "").strip()
     if (env.get("SUMMARIZER_API_KEY") or "").strip():
@@ -435,7 +438,8 @@ def client_from_env(model: str | None = None) -> ChatClient:
         key, base, chosen_model,
         timeout=_env_number("SUMMARIZER_TIMEOUT", DEFAULT_TIMEOUT, float),
         retries=_env_number("SUMMARIZER_RETRIES", DEFAULT_RETRIES, int, allow_zero=True),
-        reasoning=_reasoning_setting(base),
+        reasoning=(reasoning if _is_openrouter(base) else None) if reasoning
+        else _reasoning_setting(base),
     )
 
 

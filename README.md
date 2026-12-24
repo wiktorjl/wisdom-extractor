@@ -116,14 +116,31 @@ the conversation and stops an answer in progress. **More detail** and **Less
 detail** create a new summary, which starts with an empty chat. Summaries saved
 without source text are discussed from the summary alone.
 
-Chat uses the summarizer's model, key and time limits. Every question sends the
+Pick how hard the model works with **Intelligence** below the question box:
+
+| Level | Thinking effort | Use it for |
+| --- | --- | --- |
+| Fast (default) | `none` | Lookups and quick questions |
+| Balanced | `low` | Most follow-ups |
+| Smart | `high` | Weighing arguments; slower and costs more |
+
+A new chat starts at the level you picked last in that browser. An existing chat
+reopens at the level it last used. Each answer shows its level.
+
+All levels use the summarizer's model unless you set `CHAT_MODEL_FAST`,
+`CHAT_MODEL_BALANCED` or `CHAT_MODEL_SMART`. Thinking effort is sent only on
+OpenRouter and has no effect on models that cannot think, such as
+`openai/gpt-4.1-mini`; give levels different models there. Levels that would
+send identical requests are hidden, and the picker disappears if only one is left.
+
+Chat uses the summarizer's key and time limits. Every question sends the
 whole source again, so asking about a long source costs about as much input as
 summarizing it. Each answer shows its cost when the provider reports one.
 
 ```bash
 # ask a question, then poll until "pending" is null (or its status is "error")
 curl -X POST 'http://127.0.0.1:8000/api/history/<id>/chat' \
-     -H 'Content-Type: application/json' -d '{"message": "What is the main evidence?"}'
+     -H 'Content-Type: application/json' -d '{"message": "What is the main evidence?", "level": "smart"}'
 curl 'http://127.0.0.1:8000/api/history/<id>/chat'
 # clear the conversation
 curl -X DELETE 'http://127.0.0.1:8000/api/history/<id>/chat'
