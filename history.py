@@ -187,13 +187,22 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def max_entries() -> int:
+    """Maximum saved entries, from Settings or ``MAX_ENTRIES``."""
+    import settings
+
+    override = settings.history_limit_override()
+    return MAX_ENTRIES if override is None else override
+
+
 def _trim(entries: list[dict[str, Any]], keep_id: Any) -> list[dict[str, Any]]:
     """Cap history length while preserving starred summaries and the one just saved."""
-    if len(entries) <= MAX_ENTRIES:
+    limit = max_entries()
+    if len(entries) <= limit:
         return entries
     kept_indices = {i for i, item in enumerate(entries)
                     if item.get("starred") or item.get("id") == keep_id}
-    unstarred_budget = max(0, MAX_ENTRIES - len(kept_indices))
+    unstarred_budget = max(0, limit - len(kept_indices))
     kept = []
     for index, item in enumerate(entries):
         if index in kept_indices:
@@ -480,3 +489,26 @@ def delete(entry_id: str) -> bool:
             return False
         _write(kept)
     return True
+
+
+def export_entries() -> list[dict[str, Any]]:
+    """All saved history entries, for downloading a backup."""
+    return list(_read_shared())
+
+
+def clear(*, keep_starred: bool = True, exclude_ids: set[str] | None = None) -> list[str]:
+    """Delete saved entries, optionally keeping starred ones. Returns deleted IDs."""
+    protected = exclude_ids or set()
+    with _lock:
+        entries = _read()
+        kept, removed = [], []
+        for entry in entries:
+            entry_id = entry.get("id")
+            if (entry_id in protected) or (keep_starred and entry.get("starred")):
+                kept.append(entry)
+            else:
+                if isinstance(entry_id, str):
+                    removed.append(entry_id)
+        if len(kept) != len(entries):
+            _write(kept)
+    return removed

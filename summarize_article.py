@@ -31,7 +31,7 @@ import socket
 import sys
 import threading
 import time
-from typing import Any, Callable, Iterator, Sequence
+from typing import Any, Callable, Iterator, Mapping, Sequence
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -184,8 +184,8 @@ def _unusable(message: str) -> SummarizerError:
 
 
 def _env_number(name: str, default: float, cast: Callable[[str], Any],
-                *, allow_zero: bool = False) -> Any:
-    raw = os.environ.get(name)
+                *, allow_zero: bool = False, env: Mapping[str, str] | None = None) -> Any:
+    raw = (os.environ if env is None else env).get(name)
     if raw is None or not raw.strip():
         return default
     try:
@@ -197,9 +197,9 @@ def _env_number(name: str, default: float, cast: Callable[[str], Any],
     return value if (value >= 0 if allow_zero else value > 0) else default
 
 
-def configured_deadline() -> float:
+def configured_deadline(*, env: Mapping[str, str] | None = None) -> float:
     """Overall pipeline budget in seconds."""
-    return _env_number("SUMMARIZER_DEADLINE", DEFAULT_DEADLINE, float)
+    return _env_number("SUMMARIZER_DEADLINE", DEFAULT_DEADLINE, float, env=env)
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -620,9 +620,10 @@ class ChatClient:
         return call.text or ""
 
 
-def _reasoning_setting(base_url: str) -> str | None:
+def _reasoning_setting(base_url: str, *, env: Mapping[str, str] | None = None) -> str | None:
     """The reasoning effort to send, from SUMMARIZER_REASONING (OpenRouter only)."""
-    raw = (os.environ.get("SUMMARIZER_REASONING") or "").strip().lower() or DEFAULT_REASONING
+    source = os.environ if env is None else env
+    raw = (source.get("SUMMARIZER_REASONING") or "").strip().lower() or DEFAULT_REASONING
     if raw in ("default", "model") or not is_openrouter(base_url):
         return None
     if raw not in REASONING_EFFORTS:
@@ -631,43 +632,44 @@ def _reasoning_setting(base_url: str) -> str | None:
     return raw
 
 
-def client_from_env(model: str | None = None, reasoning: str | None = None) -> ChatClient:
+def client_from_env(model: str | None = None, reasoning: str | None = None,
+                    *, env: Mapping[str, str] | None = None) -> ChatClient:
     """Build a client from SUMMARIZER_* variables, OPENROUTER_API_KEY or OPENAI_API_KEY.
 
     ``reasoning`` replaces the SUMMARIZER_REASONING effort (OpenRouter only).
     """
-    env = os.environ
-    base_override = (env.get("SUMMARIZER_BASE_URL") or "").strip()
-    if (env.get("SUMMARIZER_API_KEY") or "").strip():
-        key = env["SUMMARIZER_API_KEY"].strip()
+    source = os.environ if env is None else env
+    base_override = (source.get("SUMMARIZER_BASE_URL") or "").strip()
+    if (source.get("SUMMARIZER_API_KEY") or "").strip():
+        key = source["SUMMARIZER_API_KEY"].strip()
         base = base_override or "https://openrouter.ai/api/v1"
         default_model = DEFAULT_OPENAI_MODEL if "api.openai.com" in base else DEFAULT_OPENROUTER_MODEL
-    elif (env.get("OPENROUTER_API_KEY") or "").strip():
-        key = env["OPENROUTER_API_KEY"].strip()
+    elif (source.get("OPENROUTER_API_KEY") or "").strip():
+        key = source["OPENROUTER_API_KEY"].strip()
         base = base_override or "https://openrouter.ai/api/v1"
         default_model = DEFAULT_OPENROUTER_MODEL
-    elif (env.get("OPENAI_API_KEY") or "").strip():
-        key = env["OPENAI_API_KEY"].strip()
+    elif (source.get("OPENAI_API_KEY") or "").strip():
+        key = source["OPENAI_API_KEY"].strip()
         base = base_override or "https://api.openai.com/v1"
         default_model = DEFAULT_OPENAI_MODEL
     else:
         raise SummarizerConfigError(
             "Summarization needs an LLM API key. Set OPENROUTER_API_KEY, OPENAI_API_KEY, "
-            "or SUMMARIZER_API_KEY with SUMMARIZER_BASE_URL, then restart."
+            "or SUMMARIZER_API_KEY with SUMMARIZER_BASE_URL, or configure it in Settings."
         )
-    chosen_model = (model or "").strip() or (env.get("SUMMARIZER_MODEL") or "").strip() or default_model
+    chosen_model = (model or "").strip() or (source.get("SUMMARIZER_MODEL") or "").strip() or default_model
     return ChatClient(
         key, base, chosen_model,
-        timeout=_env_number("SUMMARIZER_TIMEOUT", DEFAULT_TIMEOUT, float),
-        retries=_env_number("SUMMARIZER_RETRIES", DEFAULT_RETRIES, int, allow_zero=True),
+        timeout=_env_number("SUMMARIZER_TIMEOUT", DEFAULT_TIMEOUT, float, env=source),
+        retries=_env_number("SUMMARIZER_RETRIES", DEFAULT_RETRIES, int, allow_zero=True, env=source),
         reasoning=(reasoning if is_openrouter(base) else None) if reasoning
-        else _reasoning_setting(base),
+        else _reasoning_setting(base, env=source),
     )
 
 
-def summarizer_status() -> dict[str, Any]:
+def summarizer_status(*, env: Mapping[str, str] | None = None) -> dict[str, Any]:
     try:
-        client = client_from_env()
+        client = client_from_env(env=env)
     except SummarizerConfigError as exc:
         return {"available": False, "model": None, "message": str(exc)}
     return {"available": True, "model": client.model, "base_url": client.base_url,

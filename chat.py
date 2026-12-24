@@ -16,6 +16,7 @@ import time
 from typing import Any
 
 import history
+import settings
 import summarize_article
 from jobs import cancel_client
 from summarize_article import SummarizerError, without_markers, wrap_source
@@ -67,9 +68,17 @@ def clean_question(value: Any) -> str:
     return question
 
 
+def default_level() -> str:
+    return settings.default_chat_level()
+
+
+def context_messages() -> int:
+    return settings.chat_context_messages()
+
+
 def clean_level(value: Any) -> str:
     if value is None:
-        return DEFAULT_LEVEL
+        return default_level()
     if not isinstance(value, str) or value not in LEVELS:
         raise ValueError("level must be one of: " + ", ".join(LEVELS) + ".")
     return value
@@ -77,8 +86,7 @@ def clean_level(value: Any) -> str:
 
 def client_options(level: str) -> dict[str, str | None]:
     """The model and reasoning effort for a level, as client_from_env takes them."""
-    model = (os.environ.get(f"CHAT_MODEL_{level.upper()}") or "").strip()
-    return {"model": model or None, "reasoning": LEVELS[level].reasoning}
+    return {"model": settings.chat_model(level), "reasoning": LEVELS[level].reasoning}
 
 
 def available_levels() -> list[dict[str, str]]:
@@ -90,7 +98,7 @@ def available_levels() -> list[dict[str, str]]:
     levels, seen = [], set()
     for key, level in LEVELS.items():
         try:
-            client = summarize_article.client_from_env(**client_options(key))
+            client = settings.client_from_env(**client_options(key))
         except summarize_article.SummarizerConfigError:
             continue
         if client._reasoning_key not in seen:
@@ -152,7 +160,7 @@ class Turn:
         self.timeout = timeout
         self.system = system_prompt(entry, source)
         self.earlier = [{"role": message["role"], "content": message["content"]}
-                        for message in entry["chat"][-CONTEXT_MESSAGES:]]
+                        for message in entry["chat"][-context_messages():]]
         self.started = time.monotonic()
         self.draft = ""
         self.error: str | None = None

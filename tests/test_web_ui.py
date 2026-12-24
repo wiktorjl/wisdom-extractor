@@ -356,6 +356,7 @@ class ServerTests(unittest.TestCase):
             self.assertIn("History", page)
             self.assertIn('<base href="/">', page)
             self.assertIn('href="extension"', page)
+            self.assertIn('href="settings"', page)
             # Sign-in is off by default, so there is nothing to sign out of.
             self.assertNotIn("Sign out", page)
             self.assertNotIn("__SIDEBAR_SIGNOUT__", page)
@@ -396,7 +397,7 @@ class ServerTests(unittest.TestCase):
             self.assertEqual(response.headers["Content-Type"], "image/png")
             self.assertEqual(response.read()[:8], b"\x89PNG\r\n\x1a\n")
 
-        for route in ("/", "/types", "/extension"):
+        for route in ("/", "/types", "/extension", "/settings"):
             with self.subTest(route=route):
                 with urllib.request.urlopen(self.base + route) as response:
                     self.assertEqual(response.status, 200)
@@ -497,12 +498,10 @@ class ServerTests(unittest.TestCase):
                     self.assertNotIn("Access-Control-Allow-Origin", response.headers)
 
     def test_segmentation_routes_are_gone(self):
-        for path in ("/extract", "/api/settings"):
-            with self.subTest(path=path):
-                self.assertEqual(self.request(path)[0], 404)
-        for path in ("/api/segment", "/api/settings"):
-            with self.subTest(path=path):
-                self.assertEqual(self.post({"text": ARTICLE}, path=path)[0], 404)
+        self.assertEqual(self.request("/extract")[0], 404)
+        self.assertEqual(self.post({"text": ARTICLE}, path="/api/segment")[0], 404)
+        # /api/settings now belongs to user settings and rejects legacy segmentation keys.
+        self.assertEqual(self.post({"text": ARTICLE}, path="/api/settings")[0], 400)
         with urllib.request.urlopen(self.base + "/") as response:
             page = response.read().decode("utf-8")
         self.assertNotIn("/extract", page)

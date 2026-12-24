@@ -74,7 +74,7 @@ def url_origin(server_url: str) -> str:
 
 # The first path segment of a prefix must not be one of the app's own routes,
 # so a request is unambiguous whether or not the proxy strips the prefix.
-RESERVED_BASE_SEGMENTS = {"api", "healthz", "login", "logout", "types", "extension"}
+RESERVED_BASE_SEGMENTS = {"api", "healthz", "login", "logout", "types", "extension", "settings"}
 BASE_PATH_RE = re.compile(r"^/(?:[A-Za-z0-9_-]+/)*$")
 
 

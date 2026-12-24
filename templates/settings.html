@@ -1,0 +1,749 @@
+<!doctype html>
+<html lang="en">
+<head>
+<base href="__BASE_HREF__">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Settings · Wisdom Extractor</title>
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<script>
+__THEME_BOOT__
+</script>
+<link rel="stylesheet" href="theme.css">
+<style>
+  a { color: var(--accent-text); }
+  .page { max-width: 1080px; margin: 0 auto; padding: 36px 24px 96px; }
+  .hero { max-width: 760px; margin-bottom: 24px; }
+  .hero h2 {
+    margin: 0 0 10px;
+    font-size: clamp(30px, 4vw, 44px); font-weight: 700; line-height: 1.08;
+    letter-spacing: -.035em; color: var(--ink);
+  }
+  .hero p { margin: 0; color: var(--ink-soft); font-size: 15.5px; line-height: 1.62; }
+
+  .status-strip {
+    display: flex; flex-wrap: wrap; gap: 10px; margin: 0 0 28px;
+  }
+  .status-pill {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 7px 13px; border-radius: 999px;
+    background: var(--surface); border: 1px solid var(--border);
+    box-shadow: var(--shadow-sm);
+    font-size: 12.5px; font-weight: 550; color: var(--ink-soft);
+  }
+  .status-pill strong { color: var(--ink); font-weight: 620; }
+  .status-dot {
+    width: 8px; height: 8px; border-radius: 50%; flex: none;
+    background: var(--muted);
+  }
+  .status-dot.ready { background: var(--ok-dot); box-shadow: 0 0 0 3px var(--ok-bg); }
+  .status-dot.warn { background: var(--warn-text); box-shadow: 0 0 0 3px var(--warn-bg); }
+
+  .session-banner {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    margin: 0 0 20px; padding: 12px 16px; border-radius: 14px;
+    background: var(--warn-bg); border: 1px solid var(--warn-border);
+    color: var(--warn-text); font-size: 13.5px; font-weight: 550;
+  }
+  .session-banner a { font-weight: 650; }
+
+  .layout {
+    display: grid; grid-template-columns: 204px minmax(0, 1fr); gap: 28px; align-items: start;
+  }
+  .section-nav {
+    position: sticky; top: 82px;
+    display: flex; flex-direction: column; gap: 3px;
+  }
+  .section-nav a {
+    display: flex; align-items: center; gap: 9px;
+    padding: 8px 12px; border-radius: 10px;
+    text-decoration: none; font-size: 13.5px; font-weight: 550;
+    color: var(--ink-soft); border: 1px solid transparent;
+    transition: background-color .14s ease, color .14s ease, border-color .14s ease;
+  }
+  .section-nav a:hover { background: var(--surface-2); color: var(--ink); }
+  .section-nav a.active {
+    background: var(--surface); color: var(--ink);
+    border-color: var(--border); box-shadow: var(--shadow-sm);
+  }
+  .section-nav svg { width: 15px; height: 15px; flex: none; opacity: .75; }
+
+  .sections-stack { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+  .card {
+    scroll-margin-top: 86px;
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 20px; padding: 26px 28px;
+    box-shadow: var(--shadow), inset 0 1px 0 var(--surface-highlight);
+  }
+  .card-head {
+    display: flex; align-items: flex-start; justify-content: space-between; gap: 14px;
+    margin-bottom: 20px;
+  }
+  .card h3 {
+    margin: 0 0 4px; font-size: 19px; font-weight: 680; line-height: 1.25;
+    letter-spacing: -.02em; color: var(--ink);
+  }
+  .card-desc { margin: 0; font-size: 13.5px; color: var(--ink-soft); line-height: 1.55; }
+
+  .badge {
+    display: inline-flex; align-items: center; gap: 5px; flex: none;
+    padding: 4px 10px; border-radius: 999px;
+    font-size: 11.5px; font-weight: 620; letter-spacing: .01em;
+    background: var(--surface-2); border: 1px solid var(--border); color: var(--ink-soft);
+  }
+  .badge.ok { background: var(--ok-bg); border-color: var(--ok-border); color: var(--ok-text); }
+  .badge.warn { background: var(--warn-bg); border-color: var(--warn-border); color: var(--warn-text); }
+  .badge.accent { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent-text); }
+
+  /* Theme grid */
+  .theme-grid {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px;
+  }
+  .theme-card {
+    display: flex; align-items: center; gap: 11px; width: 100%;
+    padding: 11px 12px; border-radius: 13px; text-align: left;
+    border: 1px solid var(--border); background: var(--surface-2); color: var(--ink);
+    transition: border-color .14s ease, background-color .14s ease, box-shadow .14s ease;
+  }
+  .theme-card:hover { border-color: var(--border-strong); background: var(--surface-hover); }
+  .theme-card[aria-checked="true"] {
+    background: var(--accent-soft); border-color: var(--accent-border);
+    box-shadow: 0 0 0 2px var(--ring);
+  }
+  .theme-card .theme-swatch { width: 34px; height: 24px; border-radius: 7px; }
+  .theme-card-name { display: block; font-size: 13.5px; font-weight: 620; line-height: 1.2; color: var(--ink); }
+  .theme-card-desc { display: block; font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+  .theme-card-check {
+    width: 15px; height: 15px; flex: none; margin-left: auto;
+    color: var(--accent-text); opacity: 0;
+  }
+  .theme-card[aria-checked="true"] .theme-card-check { opacity: 1; }
+
+  /* Form controls */
+  .fields-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 20px; }
+  .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .field.full { grid-column: 1 / -1; }
+  .field-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .field label {
+    font-size: 13px; font-weight: 620; color: var(--ink);
+  }
+  .field-tag {
+    font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 999px;
+    background: var(--accent-soft); color: var(--accent-text); border: 1px solid var(--accent-border);
+  }
+  .field input[type="text"],
+  .field input[type="url"],
+  .field input[type="password"],
+  .field input[type="number"],
+  .field select {
+    width: 100%; height: 40px; padding: 0 12px;
+    border-radius: 10px; border: 1px solid var(--control-border);
+    background: var(--surface-2); color: var(--ink); font-size: 14px;
+    outline: 0; transition: border-color .15s ease, box-shadow .15s ease, background-color .15s ease;
+  }
+  .field input::placeholder { color: var(--placeholder); }
+  .field input:focus, .field select:focus {
+    background: var(--surface); border-color: var(--accent-text); box-shadow: 0 0 0 3px var(--ring);
+  }
+  .field select { cursor: pointer; }
+  .field-hint {
+    margin: 0; font-size: 12.5px; color: var(--muted); line-height: 1.5;
+  }
+  .field-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .field-row input { flex: 1; min-width: 180px; }
+
+  .presets { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+  .preset-btn {
+    padding: 4px 10px; border-radius: 999px;
+    border: 1px solid var(--border); background: var(--surface);
+    color: var(--ink-soft); font-size: 12px; font-weight: 550;
+    transition: background-color .14s ease, border-color .14s ease, color .14s ease;
+  }
+  .preset-btn:hover { background: var(--surface-hover); border-color: var(--border-strong); color: var(--ink); }
+
+  /* Segmented detail picker */
+  .segmented {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px;
+  }
+  .seg-option {
+    display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
+    padding: 11px 13px; border-radius: 12px; text-align: left;
+    border: 1px solid var(--border); background: var(--surface-2); color: var(--ink);
+    transition: border-color .14s ease, background-color .14s ease, box-shadow .14s ease;
+  }
+  .seg-option:hover { border-color: var(--border-strong); background: var(--surface-hover); }
+  .seg-option[aria-checked="true"] {
+    background: var(--accent-soft); border-color: var(--accent-border);
+    box-shadow: 0 0 0 2px var(--ring);
+  }
+  .seg-option strong { font-size: 13.5px; font-weight: 640; color: var(--ink); }
+  .seg-option span { font-size: 12px; color: var(--muted); line-height: 1.4; }
+
+  /* Switch row */
+  .switch-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    padding: 14px 16px; border-radius: 13px;
+    background: var(--surface-2); border: 1px solid var(--border);
+  }
+  .switch-copy strong { display: block; font-size: 14px; font-weight: 620; color: var(--ink); }
+  .switch-copy p { margin: 2px 0 0; font-size: 12.5px; color: var(--muted); line-height: 1.45; }
+  .switch {
+    position: relative; display: inline-flex; align-items: center; flex: none;
+  }
+  .switch input {
+    appearance: none; -webkit-appearance: none;
+    width: 44px; height: 26px; border-radius: 999px; margin: 0;
+    background: var(--border-strong); border: 1px solid var(--border-strong);
+    cursor: pointer; position: relative;
+    transition: background-color .16s ease, border-color .16s ease;
+  }
+  .switch input::after {
+    content: ""; position: absolute; top: 2px; left: 2px;
+    width: 20px; height: 20px; border-radius: 50%;
+    background: #ffffff; box-shadow: 0 1px 3px rgba(0, 0, 0, .24);
+    transition: transform .16s ease;
+  }
+  .switch input:checked { background: var(--accent-button); border-color: var(--accent-button); }
+  .switch input:checked::after { transform: translateX(18px); }
+
+  /* Active chat levels preview */
+  .levels-preview {
+    display: flex; flex-wrap: wrap; gap: 7px; margin-top: 4px;
+  }
+  .level-chip {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 4px 10px; border-radius: 999px;
+    background: var(--surface-2); border: 1px solid var(--border);
+    font-size: 12px; color: var(--ink-soft);
+  }
+  .level-chip strong { color: var(--ink); font-weight: 620; }
+  .level-chip code { font-size: 11px; padding: 0 5px; }
+
+  /* Sticky save bar */
+  .save-bar {
+    position: sticky; bottom: 16px; z-index: 25;
+    display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+    padding: 13px 18px; border-radius: 16px;
+    background: var(--surface); border: 1px solid var(--border-strong);
+    box-shadow: var(--shadow-lg), inset 0 1px 0 var(--surface-highlight);
+  }
+  .save-bar-status {
+    display: flex; align-items: center; gap: 9px; font-size: 13.5px; color: var(--ink-soft);
+    min-width: 0;
+  }
+  .save-bar-status.dirty { color: var(--ink); font-weight: 600; }
+  .save-bar-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+  .feedback {
+    padding: 11px 15px; border-radius: 12px; font-size: 13.5px; line-height: 1.5;
+  }
+  .feedback.ok { background: var(--ok-bg); border: 1px solid var(--ok-border); color: var(--ok-text); }
+  .feedback.error { background: var(--err-bg); border: 1px solid var(--err-border); color: var(--err-text); }
+
+  /* Maintenance actions */
+  .action-list { display: flex; flex-direction: column; gap: 12px; }
+  .action-item {
+    display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+    padding: 14px 16px; border-radius: 13px;
+    background: var(--surface-2); border: 1px solid var(--border);
+  }
+  .action-copy { flex: 1; min-width: 200px; }
+  .action-copy strong { display: block; font-size: 14px; font-weight: 620; color: var(--ink); }
+  .action-copy p { margin: 2px 0 0; font-size: 12.5px; color: var(--muted); line-height: 1.45; }
+  .danger {
+    display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+    border: 1px solid var(--err-border); border-radius: 11px; padding: 9px 15px;
+    background: var(--err-bg); color: var(--err-text);
+    font-size: 13.5px; font-weight: 600; text-decoration: none;
+    transition: background-color .15s ease, border-color .15s ease, opacity .15s ease;
+  }
+  .danger:hover:not(:disabled) { border-color: var(--err-text); }
+  .danger:disabled { opacity: .45; cursor: not-allowed; }
+
+  /* Info list */
+  .info-grid {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px;
+    margin: 0;
+  }
+  .info-cell {
+    padding: 12px 14px; border-radius: 12px;
+    background: var(--surface-2); border: 1px solid var(--border);
+  }
+  .info-cell dt {
+    font-size: 11px; font-weight: 650; letter-spacing: .07em; text-transform: uppercase;
+    color: var(--muted); margin: 0 0 4px;
+  }
+  .info-cell dd {
+    margin: 0; font-size: 13.5px; font-weight: 600; color: var(--ink); overflow-wrap: anywhere;
+  }
+  .note {
+    margin: 16px 0 0; padding: 13px 16px; border-radius: 12px;
+    border: 1px solid var(--accent-border); border-left: 3.5px solid var(--accent-text);
+    background: var(--accent-soft); color: var(--ink-soft); font-size: 13px; line-height: 1.55;
+  }
+
+  @media (max-width: 840px) {
+    .page { padding: 24px 16px 88px; }
+    .layout { grid-template-columns: 1fr; gap: 18px; }
+    .section-nav {
+      position: static; flex-direction: row; overflow-x: auto; padding-bottom: 4px;
+    }
+    .section-nav a { white-space: nowrap; }
+    .card { padding: 20px; border-radius: 16px; }
+    .fields-grid { grid-template-columns: 1fr; }
+    .segmented { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<header class="subpage-header">
+  <div class="subpage-header-inner">
+    <a class="brand" href="./">
+      <div class="brand-mark" aria-hidden="true">__BRAND_MARK__</div>
+      <div><h1 class="brand-name">Wisdom Extractor</h1><p class="brand-sub">Settings</p></div>
+    </a>
+    <nav class="subpage-nav" aria-label="Primary navigation">
+      <a href="./">Summaries</a>
+      <a href="types">Types</a>
+      <a href="extension">Extension</a>
+      <a href="settings" class="active" aria-current="page">Settings</a>
+      __NAV_SIGNOUT__
+    </nav>
+    <div class="subpage-right">
+      <div data-theme-picker></div>
+    </div>
+  </div>
+</header>
+
+<div class="page">
+  <section class="hero">
+    <p class="eyebrow">Workspace controls</p>
+    <h2>Settings</h2>
+    <p>Control your model provider, summarization defaults, chat behavior, automatic tagging,
+    performance limits, appearance, and saved history. Server settings take effect immediately
+    and survive restarts.</p>
+  </section>
+
+  <div class="session-banner" id="session-banner" role="alert" hidden>
+    <span>Your session has ended. Sign in to view or change settings.</span>
+    <a href="login?next=settings">Sign in</a>
+  </div>
+
+  <div class="status-strip" id="status-strip" aria-live="polite">
+    <span class="status-pill"><span class="status-dot" id="pill-model-dot" aria-hidden="true"></span><span id="pill-model">Loading settings…</span></span>
+    <span class="status-pill" id="pill-history" hidden></span>
+    <span class="status-pill" id="pill-jev" hidden></span>
+  </div>
+
+  <div class="layout">
+    <nav class="section-nav" aria-label="Settings sections">
+      <a href="settings#appearance" data-nav="appearance">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+        <span>Appearance</span>
+      </a>
+      <a href="settings#model" data-nav="model">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2.2 4.8L19 10l-4.8 2.2L12 17l-2.2-4.8L5 10l4.8-2.2L12 3z"/></svg>
+        <span>Model &amp; Provider</span>
+      </a>
+      <a href="settings#summarization" data-nav="summarization">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+        <span>Summarization</span>
+      </a>
+      <a href="settings#chat" data-nav="chat">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/></svg>
+        <span>Chat</span>
+      </a>
+      <a href="settings#tagging" data-nav="tagging">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.59 13.41l-7.17 7.17a2 2 0 01-2.83 0L2 12V2h10l8.59 8.59a2 2 0 010 2.82z"/><circle cx="7" cy="7" r="1.5"/></svg>
+        <span>Automatic Tagging</span>
+      </a>
+      <a href="settings#limits" data-nav="limits">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+        <span>Limits &amp; Timeouts</span>
+      </a>
+      <a href="settings#data" data-nav="data">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
+        <span>Data &amp; History</span>
+      </a>
+      <a href="settings#server" data-nav="server">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><circle cx="6" cy="6.5" r="1"/><circle cx="6" cy="17.5" r="1"/></svg>
+        <span>Server Info</span>
+      </a>
+    </nav>
+
+    <div class="sections-stack">
+      <section class="card" id="appearance" aria-labelledby="appearance-heading">
+        <div class="card-head">
+          <div>
+            <h3 id="appearance-heading">Appearance</h3>
+            <p class="card-desc">Choose a color theme for this browser. Changes apply immediately.</p>
+          </div>
+          <span class="badge">Browser</span>
+        </div>
+        <div class="theme-grid" id="theme-grid" role="radiogroup" aria-label="Color theme"></div>
+      </section>
+
+      <form id="settings-form" novalidate>
+        <div class="sections-stack">
+          <section class="card" id="model" aria-labelledby="model-heading">
+            <div class="card-head">
+              <div>
+                <h3 id="model-heading">Model &amp; Provider</h3>
+                <p class="card-desc">Pick the LLM endpoint, API key, model ID, and thinking effort used for summaries. Leave any field blank to inherit from the server environment.</p>
+              </div>
+              <span class="badge" id="model-badge">Checking…</span>
+            </div>
+
+            <div class="fields-grid">
+              <div class="field full">
+                <div class="field-head">
+                  <label for="summarizer_model">Summarizer model</label>
+                  <span class="field-tag" id="tag-summarizer_model" hidden>Custom</span>
+                </div>
+                <input id="summarizer_model" name="summarizer_model" type="text" autocomplete="off" spellcheck="false" aria-describedby="hint-summarizer_model">
+                <p class="field-hint" id="hint-summarizer_model">Model ID sent to your provider. Leave blank to use the default.</p>
+              </div>
+
+              <div class="field full">
+                <div class="field-head">
+                  <label for="summarizer_base_url">API base URL</label>
+                  <span class="field-tag" id="tag-summarizer_base_url" hidden>Custom</span>
+                </div>
+                <input id="summarizer_base_url" name="summarizer_base_url" type="url" inputmode="url" autocomplete="off" spellcheck="false" aria-describedby="hint-summarizer_base_url">
+                <div class="presets" aria-label="Provider URL presets">
+                  <button class="preset-btn" type="button" data-url-preset="https://openrouter.ai/api/v1">OpenRouter</button>
+                  <button class="preset-btn" type="button" data-url-preset="https://api.openai.com/v1">OpenAI</button>
+                  <button class="preset-btn" type="button" data-url-preset="">Inherit default</button>
+                </div>
+                <p class="field-hint" id="hint-summarizer_base_url">OpenAI-compatible chat completions base URL.</p>
+              </div>
+
+              <div class="field full">
+                <div class="field-head">
+                  <label for="summarizer_api_key">LLM API key</label>
+                  <span class="badge" id="llm-key-status">Checking…</span>
+                </div>
+                <div class="field-row">
+                  <input id="summarizer_api_key" name="summarizer_api_key" type="password" autocomplete="new-password" spellcheck="false" placeholder="Leave blank to keep current key" aria-describedby="hint-summarizer_api_key">
+                  <button class="ghost" id="clear-llm-key" type="button" hidden>Remove saved key</button>
+                </div>
+                <p class="field-hint" id="hint-summarizer_api_key">Stored privately on the server (0600) and never shown again after saving.</p>
+              </div>
+
+              <div class="field full">
+                <div class="field-head">
+                  <label for="summarizer_reasoning">Model thinking (OpenRouter)</label>
+                  <span class="field-tag" id="tag-summarizer_reasoning" hidden>Custom</span>
+                </div>
+                <select id="summarizer_reasoning" name="summarizer_reasoning" aria-describedby="hint-summarizer_reasoning">
+                  <option value="">Inherit default</option>
+                  <option value="none">none — Off (fastest)</option>
+                  <option value="minimal">minimal</option>
+                  <option value="low">low</option>
+                  <option value="medium">medium</option>
+                  <option value="high">high</option>
+                  <option value="xhigh">xhigh</option>
+                  <option value="max">max</option>
+                  <option value="default">default — Model's own setting</option>
+                </select>
+                <p class="field-hint" id="hint-summarizer_reasoning">Controls OpenRouter reasoning effort for summaries. Ignored by non-OpenRouter providers.</p>
+              </div>
+            </div>
+          </section>
+
+          <section class="card" id="summarization" aria-labelledby="summarization-heading">
+            <div class="card-head">
+              <div>
+                <h3 id="summarization-heading">Summarization Defaults</h3>
+                <p class="card-desc">Choose the starting template and detail level for new summaries created in the web UI or Chrome extension.</p>
+              </div>
+            </div>
+
+            <div class="fields-grid">
+              <div class="field full">
+                <div class="field-head">
+                  <label for="default_template">Default template</label>
+                  <span class="field-tag" id="tag-default_template" hidden>Custom</span>
+                </div>
+                <select id="default_template" name="default_template" aria-describedby="hint-default_template">
+                  <option value="auto">Auto-detect</option>
+                  __TEMPLATE_OPTIONS__
+                </select>
+                <p class="field-hint" id="hint-default_template">Picks the type that fits the article.</p>
+              </div>
+
+              <div class="field full">
+                <div class="field-head">
+                  <label id="detail-label">Default detail level</label>
+                  <span class="field-tag" id="tag-default_detail" hidden>Custom</span>
+                </div>
+                <div class="segmented" id="detail-group" role="radiogroup" aria-labelledby="detail-label">
+                  <button class="seg-option" type="button" role="radio" aria-checked="false" data-detail="brief">
+                    <strong>Brief</strong>
+                    <span>Main takeaway and essential points</span>
+                  </button>
+                  <button class="seg-option" type="button" role="radio" aria-checked="true" data-detail="standard">
+                    <strong>Standard</strong>
+                    <span>Balanced depth and word target</span>
+                  </button>
+                  <button class="seg-option" type="button" role="radio" aria-checked="false" data-detail="detailed">
+                    <strong>Detailed</strong>
+                    <span>Thorough evidence, examples, and caveats</span>
+                  </button>
+                </div>
+                <p class="field-hint">You can still use More detail or Less detail on any saved summary afterwards.</p>
+              </div>
+            </div>
+          </section>
+
+          <section class="card" id="chat" aria-labelledby="chat-heading">
+            <div class="card-head">
+              <div>
+                <h3 id="chat-heading">Chat</h3>
+                <p class="card-desc">Configure follow-up Q&amp;A intelligence levels, per-level models, and conversation memory.</p>
+              </div>
+            </div>
+
+            <div class="fields-grid">
+              <div class="field">
+                <div class="field-head">
+                  <label for="default_chat_level">Default intelligence</label>
+                  <span class="field-tag" id="tag-default_chat_level" hidden>Custom</span>
+                </div>
+                <select id="default_chat_level" name="default_chat_level" aria-describedby="hint-default_chat_level">
+                  <option value="fast">Fast (thinking: none)</option>
+                  <option value="balanced">Balanced (thinking: low)</option>
+                  <option value="smart">Smart (thinking: high)</option>
+                </select>
+                <p class="field-hint" id="hint-default_chat_level">Starting level for new summary chats.</p>
+              </div>
+
+              <div class="field">
+                <div class="field-head">
+                  <label for="chat_context_messages">Context messages</label>
+                  <span class="field-tag" id="tag-chat_context_messages" hidden>Custom</span>
+                </div>
+                <input id="chat_context_messages" name="chat_context_messages" type="number" min="2" max="100" step="1" aria-describedby="hint-chat_context_messages">
+                <p class="field-hint" id="hint-chat_context_messages">Earlier chat messages sent with each follow-up (2–100).</p>
+              </div>
+
+              <div class="field">
+                <div class="field-head">
+                  <label for="chat_model_fast">Fast level model</label>
+                  <span class="field-tag" id="tag-chat_model_fast" hidden>Custom</span>
+                </div>
+                <input id="chat_model_fast" name="chat_model_fast" type="text" autocomplete="off" spellcheck="false" placeholder="Same as summarizer model">
+              </div>
+
+              <div class="field">
+                <div class="field-head">
+                  <label for="chat_model_balanced">Balanced level model</label>
+                  <span class="field-tag" id="tag-chat_model_balanced" hidden>Custom</span>
+                </div>
+                <input id="chat_model_balanced" name="chat_model_balanced" type="text" autocomplete="off" spellcheck="false" placeholder="Same as summarizer model">
+              </div>
+
+              <div class="field full">
+                <div class="field-head">
+                  <label for="chat_model_smart">Smart level model</label>
+                  <span class="field-tag" id="tag-chat_model_smart" hidden>Custom</span>
+                </div>
+                <input id="chat_model_smart" name="chat_model_smart" type="text" autocomplete="off" spellcheck="false" placeholder="Same as summarizer model">
+                <p class="field-hint">Give levels distinct models when your provider or summarizer model does not support thinking effort.</p>
+              </div>
+
+              <div class="field full">
+                <label>Currently active chat levels</label>
+                <div class="levels-preview" id="chat-levels-preview"></div>
+              </div>
+            </div>
+          </section>
+
+          <section class="card" id="tagging" aria-labelledby="tagging-heading">
+            <div class="card-head">
+              <div>
+                <h3 id="tagging-heading">Automatic Tagging (Jev)</h3>
+                <p class="card-desc">Automatically assign one existing history tag to each new summary using TypeSafe's Jev Choice API.</p>
+              </div>
+              <span class="badge" id="jev-badge">Checking…</span>
+            </div>
+
+            <div class="fields-grid">
+              <div class="field full">
+                <div class="switch-row">
+                  <div class="switch-copy">
+                    <strong>Auto-tag new summaries</strong>
+                    <p>When enabled and a Jev API key is configured, new summaries without explicit tags pick a matching tag from your existing tags.</p>
+                  </div>
+                  <label class="switch" for="auto_tag_enabled">
+                    <span class="sr-only">Enable automatic tagging</span>
+                    <input id="auto_tag_enabled" name="auto_tag_enabled" type="checkbox" role="switch" checked>
+                  </label>
+                </div>
+              </div>
+
+              <div class="field full">
+                <div class="field-head">
+                  <label for="jev_api_key">Jev / TypeSafe API key</label>
+                  <span class="badge" id="jev-key-status">Checking…</span>
+                </div>
+                <div class="field-row">
+                  <input id="jev_api_key" name="jev_api_key" type="password" autocomplete="new-password" spellcheck="false" placeholder="Enter Jev API key" aria-describedby="hint-jev_api_key">
+                  <button class="ghost" id="clear-jev-key" type="button" hidden>Remove saved key</button>
+                </div>
+                <p class="field-hint" id="hint-jev_api_key">Stored privately on the server (0600) and never displayed again. Leave blank to keep the current key.</p>
+              </div>
+            </div>
+          </section>
+
+          <section class="card" id="limits" aria-labelledby="limits-heading">
+            <div class="card-head">
+              <div>
+                <h3 id="limits-heading">Limits &amp; Timeouts</h3>
+                <p class="card-desc">Control history retention, concurrency, retry behavior, and time caps. Leave any field blank to use its environment or built-in default.</p>
+              </div>
+            </div>
+
+            <div class="fields-grid">
+              <div class="field">
+                <div class="field-head">
+                  <label for="history_limit">History limit (summaries)</label>
+                  <span class="field-tag" id="tag-history_limit" hidden>Custom</span>
+                </div>
+                <input id="history_limit" name="history_limit" type="number" min="10" max="1000" step="1" aria-describedby="hint-history_limit">
+                <p class="field-hint" id="hint-history_limit">Maximum saved summaries (10–1000). Starred summaries are always kept.</p>
+              </div>
+
+              <div class="field">
+                <div class="field-head">
+                  <label for="max_jobs">Max concurrent summaries</label>
+                  <span class="field-tag" id="tag-max_jobs" hidden>Custom</span>
+                </div>
+                <input id="max_jobs" name="max_jobs" type="number" min="1" max="32" step="1" aria-describedby="hint-max_jobs">
+                <p class="field-hint" id="hint-max_jobs">How many summaries can run at the same time (1–32).</p>
+              </div>
+
+              <div class="field">
+                <div class="field-head">
+                  <label for="summarizer_timeout">Per-call timeout (seconds)</label>
+                  <span class="field-tag" id="tag-summarizer_timeout" hidden>Custom</span>
+                </div>
+                <input id="summarizer_timeout" name="summarizer_timeout" type="number" min="5" max="600" step="1" aria-describedby="hint-summarizer_timeout">
+                <p class="field-hint" id="hint-summarizer_timeout">Longest wait for the next chunk from the LLM API (5–600s).</p>
+              </div>
+
+              <div class="field">
+                <div class="field-head">
+                  <label for="summarizer_retries">Automatic retries</label>
+                  <span class="field-tag" id="tag-summarizer_retries" hidden>Custom</span>
+                </div>
+                <input id="summarizer_retries" name="summarizer_retries" type="number" min="0" max="5" step="1" aria-describedby="hint-summarizer_retries">
+                <p class="field-hint" id="hint-summarizer_retries">Automatic retries on transient 429/5xx or network errors (0–5).</p>
+              </div>
+
+              <div class="field">
+                <div class="field-head">
+                  <label for="summarizer_deadline">Pipeline deadline (seconds)</label>
+                  <span class="field-tag" id="tag-summarizer_deadline" hidden>Custom</span>
+                </div>
+                <input id="summarizer_deadline" name="summarizer_deadline" type="number" min="30" max="3600" step="1" aria-describedby="hint-summarizer_deadline">
+                <p class="field-hint" id="hint-summarizer_deadline">Soft budget for classifying and writing a summary (30–3600s).</p>
+              </div>
+
+              <div class="field">
+                <div class="field-head">
+                  <label for="summarizer_job_timeout">Hard job timeout (seconds)</label>
+                  <span class="field-tag" id="tag-summarizer_job_timeout" hidden>Custom</span>
+                </div>
+                <input id="summarizer_job_timeout" name="summarizer_job_timeout" type="number" min="30" max="3600" step="1" aria-describedby="hint-summarizer_job_timeout">
+                <p class="field-hint" id="hint-summarizer_job_timeout">Absolute cap for a summary or chat answer before stopping (30–3600s).</p>
+              </div>
+            </div>
+          </section>
+
+          <div class="feedback" id="feedback" role="status" hidden></div>
+
+          <div class="save-bar" id="save-bar">
+            <div class="save-bar-status" id="save-bar-status">All server settings saved</div>
+            <div class="save-bar-actions">
+              <button class="ghost" id="reset-defaults" type="button" disabled>Reset to defaults</button>
+              <button class="ghost" id="discard-btn" type="button" disabled>Discard</button>
+              <button class="primary" id="save-btn" type="submit" disabled>Save settings</button>
+            </div>
+          </div>
+        </div>
+      </form>
+
+      <section class="card" id="data" aria-labelledby="data-heading">
+        <div class="card-head">
+          <div>
+            <h3 id="data-heading">Data &amp; History</h3>
+            <p class="card-desc">Back up your summaries or clean up saved history and browser-local preferences.</p>
+          </div>
+          <span class="badge" id="history-badge">0 saved</span>
+        </div>
+
+        <div class="action-list">
+          <div class="action-item">
+            <div class="action-copy">
+              <strong>Export history backup</strong>
+              <p>Download all saved summaries, tags, chats, and saved sources as a JSON file.</p>
+            </div>
+            <a class="ghost" id="export-history" href="api/settings/export-history" download="wisdom-extractor-history.json">Download JSON</a>
+          </div>
+
+          <div class="action-item">
+            <div class="action-copy">
+              <strong>Clear unstarred summaries</strong>
+              <p id="clear-unstarred-desc">Remove all unstarred summaries while keeping every starred summary safe.</p>
+            </div>
+            <button class="ghost" id="clear-unstarred" type="button" disabled>Clear unstarred</button>
+          </div>
+
+          <div class="action-item">
+            <div class="action-copy">
+              <strong>Clear all history</strong>
+              <p>Permanently remove all finished and failed summaries, including starred ones and chats. Running jobs are not affected.</p>
+            </div>
+            <button class="danger" id="clear-all-history" type="button" disabled>Clear all history</button>
+          </div>
+
+          <div class="action-item">
+            <div class="action-copy">
+              <strong>Reset browser preferences</strong>
+              <p>Clear this browser's saved theme, remembered chat intelligence level, and unsent compose draft.</p>
+            </div>
+            <button class="ghost" id="clear-browser" type="button">Reset browser data</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="card" id="server" aria-labelledby="server-heading">
+        <div class="card-head">
+          <div>
+            <h3 id="server-heading">Server &amp; Security Info</h3>
+            <p class="card-desc">Read-only details about this running server instance.</p>
+          </div>
+        </div>
+
+        <dl class="info-grid">
+          <div class="info-cell"><dt>Sign-in</dt><dd id="info-auth">—</dd></div>
+          <div class="info-cell"><dt>Base path</dt><dd id="info-base-path">—</dd></div>
+          <div class="info-cell"><dt>Reverse proxy</dt><dd id="info-proxy">—</dd></div>
+          <div class="info-cell"><dt>Version</dt><dd id="info-version">__APP_VERSION__</dd></div>
+          <div class="info-cell"><dt>Deployed</dt><dd id="info-deployed">__DEPLOYED_AT__</dd></div>
+        </dl>
+
+        <p class="note">Network interface, port, sign-in credentials (<code>WISDOM_USERNAME</code>,
+        <code>WISDOM_PASSWORD</code>), <code>WISDOM_BASE_PATH</code>, <code>WISDOM_TRUST_PROXY</code>,
+        and <code>WISDOM_ALLOWED_HOSTS</code> are startup settings and require restarting the server to change.</p>
+      </section>
+    </div>
+  </div>
+</div>
+
+<script src="theme.js"></script>
+<script src="settings.js"></script>
+</body>
+</html>

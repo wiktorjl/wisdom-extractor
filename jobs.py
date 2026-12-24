@@ -13,6 +13,7 @@ from uuid import uuid4
 
 import history
 import jev
+import settings
 import summarize_article
 from values import finite_nonneg
 import youtube_transcript
@@ -33,11 +34,8 @@ class JobConflictError(Exception):
 
 
 def max_jobs() -> int:
-    """How many summaries may run at once, from WISDOM_MAX_JOBS."""
-    try:
-        return max(1, int((os.environ.get("WISDOM_MAX_JOBS") or "").strip()))
-    except ValueError:
-        return DEFAULT_MAX_JOBS
+    """How many summaries may run at once, from Settings or WISDOM_MAX_JOBS."""
+    return settings.max_jobs()
 
 
 def clean_template(value: Any) -> str | None:
@@ -58,14 +56,7 @@ def cancel_client(client: Any) -> None:
 
 
 def job_timeout() -> float:
-    raw = (os.environ.get("SUMMARIZER_JOB_TIMEOUT") or "").strip()
-    if not raw:
-        return 480.0
-    try:
-        value = float(raw)
-    except ValueError:
-        return 480.0
-    return max(30.0, value) if math.isfinite(value) else 480.0
+    return settings.job_timeout()
 
 
 def _stage_text(message: str) -> str:
@@ -344,7 +335,7 @@ class SummaryJob:
         if self.fixed_title:
             youtube_transcript.apply_summary_title(result, self.fixed_title)
         # Explicit tags (including []) and new versions keep the user's choice.
-        if "tags" in payload or not (key := jev.api_key_from_env()):
+        if "tags" in payload or not (key := settings.active_jev_api_key()):
             return None
         try:
             candidates = history.existing_tags()
@@ -441,6 +432,10 @@ def pending_entry(entry_id: str) -> dict[str, Any] | None:
     return next((job.pending_listing() for job in _pending_jobs() if job.history_id == entry_id), None)
 
 
+def pending_ids() -> set[str]:
+    return {job.history_id for job in _pending_jobs()}
+
+
 def history_entries() -> list[dict[str, Any]]:
     """Finished history plus jobs that are still processing."""
     # Pending jobs first: one that finishes in between is then in the listing.
@@ -458,11 +453,8 @@ def stop_all() -> None:
 
 
 def _pipeline_deadline() -> float:
-    """SUMMARIZER_DEADLINE, or time that follows a raised SUMMARIZER_JOB_TIMEOUT."""
-    deadline = summarize_article.configured_deadline()
-    if (os.environ.get("SUMMARIZER_DEADLINE") or "").strip():
-        return deadline
-    return max(deadline, job_timeout() - 60)
+    """Configured pipeline deadline, or time that follows a raised job timeout."""
+    return settings.pipeline_deadline(job_timeout())
 
 
 def run_summarization(payload: Any, client: Any, progress=None, on_classification=None,

@@ -68,6 +68,22 @@ Up to 8 summaries run at once; set `WISDOM_MAX_JOBS` to change that. If the
 server stops while one is running, it appears in history as failed, with
 **Retry**.
 
+### Settings
+
+Open **Settings** in the sidebar, or visit `/settings`, to control your
+appearance, LLM provider and model, summarization defaults (default template
+and detail level), chat intelligence defaults and per-level models, Jev
+automatic tagging, history retention and concurrency/timeout limits, and
+history backup or cleanup.
+
+Server settings are stored in `settings.json` beside `history.json` (with
+`0600` permissions on POSIX) and take effect immediately without restarting.
+Saved settings override environment variables; clearing a field or clicking
+**Reset to defaults** falls back to the environment and built-in defaults. API
+keys saved in Settings are never sent back to the browser. Startup settings
+such as sign-in credentials, host/port, and `WISDOM_BASE_PATH` remain
+environment/CLI-only.
+
 ### Templates
 
 A template is the technique and set of sections a summary is written with, such
@@ -328,6 +344,7 @@ More/Less detail feature, so older entries are skipped.
 | `jobs.py` | Summaries running in the background |
 | `chat.py` | Questions about a saved summary |
 | `history.py` | The history file |
+| `settings.py` | Persisted user settings (`settings.json`) |
 | `summarize_article.py` | Templates, prompts, the model client and quote checks |
 | `youtube_transcript.py`, `jev.py` | Transcripts from the extension; automatic tags |
 | `auth.py`, `server_urls.py` | Sign-in; addresses and the path prefix |
