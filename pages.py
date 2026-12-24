@@ -67,6 +67,7 @@ STATIC_FILES: dict[str, tuple[str, bytes]] = {
         "app.js": "application/javascript; charset=utf-8",
         "extension.js": "application/javascript; charset=utf-8",
         "favicon.svg": "image/svg+xml; charset=utf-8",
+        "settings.js": "application/javascript; charset=utf-8",
         "theme.css": "text/css; charset=utf-8",
         "theme.js": "application/javascript; charset=utf-8",
     }.items()
@@ -75,6 +76,7 @@ STATIC_FILES["/apple-touch-icon.png"] = (
     "image/png", (EXTENSION_DIR / "icons" / "icon128.png").read_bytes())
 
 INDEX_PAGE = _template("index")
+SETTINGS_PAGE = _template("settings")
 _EXTENSION_TEMPLATE = _template("extension")
 _LOGIN_TEMPLATE = _template("login")
 
@@ -143,7 +145,7 @@ def extension_page(origin: str) -> str:
 def _content_security_policy() -> str:
     """Allow only this server's own files and the inline theme script."""
     inline = set()
-    for page in (INDEX_PAGE, TYPES_PAGE, _EXTENSION_TEMPLATE, _LOGIN_TEMPLATE):
+    for page in (INDEX_PAGE, TYPES_PAGE, SETTINGS_PAGE, _EXTENSION_TEMPLATE, _LOGIN_TEMPLATE):
         inline.update(re.findall(r"<script>(.*?)</script>", page, re.S))
     hashes = " ".join(sorted(
         "'sha256-" + base64.b64encode(hashlib.sha256(script.encode("utf-8")).digest()).decode() + "'"

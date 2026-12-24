@@ -47,6 +47,9 @@
   var CHAT_LEVEL_KEY = "wisdom-chat-level";
   var chatLevels = [];  // the levels this server offers, from api/config
   var chatLevel = null;  // the open chat's level
+  var defaultTemplate = "auto";
+  var defaultChatLevel = null;
+  var templateTouched = false;
   var GENRE_LABELS = {};
   // What the pickers call them, for a type the reader chose rather than one that was detected.
   var TEMPLATE_NAMES = {};
@@ -369,6 +372,12 @@
       var model = s.model;
       timing = cfg.timing || timing;
       if (!timing.average_seconds) timing.average_seconds = DEFAULT_ESTIMATE_SECONDS;
+      var defaults = cfg.defaults || {};
+      defaultTemplate = GENRE_LABELS[defaults.template] ? defaults.template : "auto";
+      defaultChatLevel = CHAT_LEVEL_LABELS[defaults.chat_level] ? defaults.chat_level : null;
+      if (!templateTouched && view === "compose" && !$("text").value.trim()) {
+        setTemplate("template", defaultTemplate);
+      }
       chatLevels = cfg.chat_levels || [];
       renderChatLevel();
       historyLimit = cfg.history_limit || 0;
@@ -378,12 +387,12 @@
       setModelStatus(
         modelReady,
         modelReady ? "Model ready" : "Model not configured",
-        model || (modelReady ? "Ready" : "Add API key in .env")
+        model || (modelReady ? "Ready" : "Configure in Settings or .env")
       );
       if (!modelReady) {
         $("summarize").disabled = true;
         if (!$("error").textContent) {
-          showError(s.message || "Add an API key to .env and restart the server.");
+          showError(s.message || "Configure an API key in Settings or .env.");
         }
       } else if (view !== "loading") {
         $("summarize").disabled = false;
@@ -1067,7 +1076,7 @@
     }).pop();
     var latest = null;
     try { latest = localStorage.getItem(CHAT_LEVEL_KEY); } catch (e) {}
-    chatLevel = used ? used.level : CHAT_LEVEL_LABELS[latest] ? latest : null;
+    chatLevel = used ? used.level : CHAT_LEVEL_LABELS[latest] ? latest : defaultChatLevel;
     renderChatLevel();
   }
 
@@ -1661,7 +1670,8 @@
   function settleSubmission(id) {
     if (submissions[id] !== undefined && fingerprint($("text").value) === submissions[id]) {
       setText("");
-      setTemplate("template", "auto");
+      templateTouched = false;
+      setTemplate("template", defaultTemplate);
     }
     forgetSubmission(id);
   }
@@ -1753,7 +1763,8 @@
     setUrl("");
     if (textWasSent()) setText("");  // Or the next paste would be added to it.
     showCompose();
-    setTemplate("template", "auto");
+    templateTouched = false;
+    setTemplate("template", defaultTemplate);
     $("text").focus();
   }
 
@@ -1785,7 +1796,10 @@
   }
 
   $("summarize").addEventListener("click", summarize);
-  $("template").addEventListener("change", function () { showTemplateHint("template"); });
+  $("template").addEventListener("change", function () {
+    templateTouched = true;
+    showTemplateHint("template");
+  });
   $("clear").addEventListener("click", clearText);
   $("undo-clear").addEventListener("click", function () {
     setText(clearedText);

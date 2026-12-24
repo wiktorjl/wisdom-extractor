@@ -352,7 +352,7 @@ routes on the port stay as they are. Remove it with
 
 Prefixes are made of letters, digits, `-` and `_`. They cannot start with one of
 the app's own routes (`api`, `healthz`, `login`, `logout`, `types`,
-`extension`). The app works whether or not the proxy strips the prefix, and
+`extension`, `settings`). The app works whether or not the proxy strips the prefix, and
 `/healthz` also answers at the root.
 
 **Move from a path to a port of its own.** Add the new route, set

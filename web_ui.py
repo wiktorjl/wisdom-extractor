@@ -43,6 +43,7 @@ from server_urls import (
     DEFAULT_SERVER_ORIGIN, is_loopback_address, normalize_base_path, parse_host_hostname,
     strip_base_path, valid_origin, valid_server_url,
 )
+import settings
 import summarize_article
 from values import repair_json
 
@@ -139,8 +140,8 @@ def _chat_state(entry: dict[str, Any]) -> dict[str, Any] | None:
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "WisdomExtractorUI"
-    client_factory = staticmethod(summarize_article.client_from_env)
-    summarizer_status = staticmethod(summarize_article.summarizer_status)
+    client_factory = staticmethod(settings.client_from_env)
+    summarizer_status = staticmethod(settings.summarizer_status)
     # Set by main() (or a test) on a subclass.
     base_path = "/"
     auth: Auth | None = None
@@ -407,7 +408,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(409, {"error": str(exc)})
         except summarize_article.SummarizerConfigError as exc:
             self._json(503, {"error": str(exc)})
-        except history.HistoryError as exc:
+        except (history.HistoryError, settings.SettingsError) as exc:
             self._json(500, {"error": str(exc)})
         except Exception:
             _log.exception("%s %s failed.", self.command, self.path.split("?", 1)[0])
@@ -506,6 +507,8 @@ class Handler(BaseHTTPRequestHandler):
             self._html(200, pages.INDEX_PAGE)
         elif path == "/types":
             self._html(200, pages.TYPES_PAGE)
+        elif path == "/settings":
+            self._html(200, pages.SETTINGS_PAGE)
         elif path == "/extension":
             self._html(200, pages.extension_page(self._request_origin()))
         elif path == "/extension/download":
@@ -518,6 +521,10 @@ class Handler(BaseHTTPRequestHandler):
             })
         elif path == "/api/config":
             self._json(200, self._config())
+        elif path == "/api/settings":
+            self._json(200, self._settings_payload())
+        elif path == "/api/settings/export-history":
+            self._export_history()
         elif path == "/api/history":
             self._get_history()
         elif (entry_id := _path_item_id(path, "/api/history/")) is not None:
@@ -542,9 +549,43 @@ class Handler(BaseHTTPRequestHandler):
             "chat_levels": chat.available_levels(),
             "timing": history.timing(),
             "history_count": len(jobs.history_entries()),
-            "history_limit": history.MAX_ENTRIES,
+            "history_limit": history.max_entries(),
             "max_jobs": jobs.max_jobs(),
+            "defaults": {
+                "template": settings.default_template(),
+                "detail": settings.default_detail(),
+                "chat_level": chat.default_level(),
+            },
         }
+
+    def _settings_payload(self) -> dict[str, Any]:
+        entries = jobs.history_entries()
+        saved_entries = [entry for entry in entries if entry.get("status") != "processing"]
+        starred_count = sum(1 for entry in saved_entries if entry.get("starred"))
+        data = settings.snapshot()
+        data["status"] = {
+            "summarizer": self.summarizer_status(),
+            "chat_levels": chat.available_levels(),
+            "jev_active": bool(settings.active_jev_api_key()),
+            "history_count": len(saved_entries),
+            "processing_count": len(entries) - len(saved_entries),
+            "starred_count": starred_count,
+            "tag_count": len(history.existing_tags()),
+            "history_limit": history.max_entries(),
+            "auth_enabled": self.auth is not None,
+            "auth_username": self.auth.username if self.auth is not None else None,
+            "base_path": self.base_path,
+            "trust_proxy": self.trust_proxy,
+            "app_version": self.app_version,
+            "deployed_at": self.deployed_at,
+        }
+        return data
+
+    def _export_history(self) -> None:
+        body = json.dumps(history.export_entries(), ensure_ascii=False, indent=2).encode("utf-8")
+        self._send(200, body, "application/json; charset=utf-8", {
+            "Content-Disposition": 'attachment; filename="wisdom-extractor-history.json"',
+        })
 
     def _get_history(self) -> None:
         wanted = set(history.normalize_tags(self._query_values("tag")))
@@ -630,6 +671,15 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/summarize":
             self._summarize(self._read_action(allow_extension=True))
             return
+        if path == "/api/settings":
+            self._save_settings(self._read_action(allow_extension=False))
+            return
+        if path == "/api/settings/reset":
+            self._reset_settings(self._read_action(allow_extension=False))
+            return
+        if path == "/api/settings/clear-history":
+            self._clear_history(self._read_action(allow_extension=False))
+            return
         if path == "/api/logout":
             self._read_action(allow_extension=True)
             if self.auth is not None:
@@ -685,11 +735,38 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(404, "Summary not found.")
         self._json(202, state)
 
+    def _save_settings(self, request: dict[str, Any]) -> None:
+        settings.update(request)
+        self._json(200, self._settings_payload())
+
+    def _reset_settings(self, _request: dict[str, Any]) -> None:
+        settings.reset()
+        self._json(200, self._settings_payload())
+
+    def _clear_history(self, request: dict[str, Any]) -> None:
+        scope = request.get("scope", "unstarred")
+        if scope not in ("unstarred", "all"):
+            raise ValueError("scope must be unstarred or all.")
+        removed = history.clear(
+            keep_starred=(scope == "unstarred"),
+            exclude_ids=jobs.pending_ids(),
+        )
+        for entry_id in removed:
+            chat.discard(entry_id)
+        self._json(200, {
+            "deleted": len(removed),
+            "settings": self._settings_payload(),
+        })
+
     def _summarize(self, request: dict[str, Any]) -> None:
         # Source metadata and regeneration settings come from the server.
         payload = {key: value for key, value in request.items()
                    if key not in ("source", "source_context", "detail", "classification")}
-        payload["template"] = jobs.clean_template(payload.get("template"))
+        if "template" in request and request.get("template") is not None:
+            payload["template"] = jobs.clean_template(request.get("template"))
+        else:
+            payload["template"] = jobs.clean_template(settings.default_template())
+        payload["detail"] = settings.default_detail()
         if "youtube" in payload:
             payload = jobs.prepare_youtube_payload(payload)
         self._start_job(payload)

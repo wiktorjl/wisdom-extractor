@@ -37,6 +37,9 @@
       try { localStorage.setItem(STORAGE_KEY, chosen); } catch (e) {}
     }
     syncPickers(chosen, applied);
+    try {
+      window.dispatchEvent(new CustomEvent("wisdom-theme-change", { detail: { pref: chosen, applied: applied } }));
+    } catch (e) {}
   }
 
   function svgEl(pathData, className) {
@@ -226,7 +229,9 @@
   }
 
   window.WisdomTheme = {
-    themes: THEMES.map(function (t) { return { id: t.id, label: t.label, desc: t.desc }; }),
+    themes: THEMES.map(function (t) {
+      return { id: t.id, label: t.label, desc: t.desc, bg: t.bg, card: t.card, accent: t.accent };
+    }),
     getPreference: readPref,
     getApplied: function () { return document.documentElement.dataset.theme || resolveTheme(readPref()); },
     setTheme: function (id) { applyTheme(id, true); }

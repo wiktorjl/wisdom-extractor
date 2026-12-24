@@ -35,7 +35,7 @@ class BasePathTests(unittest.TestCase):
 
     def test_rejects_bad_or_ambiguous_prefixes(self):
         for value in ("/a b", "/wis.dom", "/../x", "//x", "/x?y", "/api", "/API/x",
-                      "/healthz", "/login", "/types", "/extension"):
+                      "/healthz", "/login", "/types", "/extension", "/settings"):
             with self.subTest(value=value):
                 with self.assertRaises(ValueError):
                     server_urls.normalize_base_path(value)
@@ -251,9 +251,17 @@ class AuthServerTests(unittest.TestCase):
         status, headers, _ = self.request("GET", "/wisdom/types")
         self.assertEqual(status, 303)
         self.assertEqual(headers["Location"], "/wisdom/login?next=types")
+        status, headers, _ = self.request("GET", "/wisdom/settings")
+        self.assertEqual(status, 303)
+        self.assertEqual(headers["Location"], "/wisdom/login?next=settings")
         status, headers, _ = self.request("GET", "/")
         self.assertEqual(headers["Location"], "/wisdom/login")
         for method, path in (("GET", "/wisdom/api/history"), ("GET", "/api/config"),
+                             ("GET", "/wisdom/api/settings"),
+                             ("GET", "/wisdom/api/settings/export-history"),
+                             ("POST", "/wisdom/api/settings"),
+                             ("POST", "/wisdom/api/settings/reset"),
+                             ("POST", "/wisdom/api/settings/clear-history"),
                              ("DELETE", "/wisdom/api/history/x"),
                              ("POST", "/wisdom/api/history/x/tags"),
                              ("POST", "/wisdom/api/history/x/chat"),
@@ -310,6 +318,13 @@ class AuthServerTests(unittest.TestCase):
                 self.assertEqual(json.loads(body), {"entries": []})
         status, _, body = self.request("GET", "/wisdom/types", headers=cookie)
         self.assertIn("Sign out", body.decode("utf-8"))
+        status, _, body = self.request("GET", "/wisdom/settings", headers=cookie)
+        self.assertEqual(status, 200)
+        self.assertIn("Sign out", body.decode("utf-8"))
+        self.assertIn('<base href="/wisdom/">', body.decode("utf-8"))
+        status, _, body = self.request("GET", "/wisdom/api/settings", headers=cookie)
+        self.assertEqual(status, 200)
+        self.assertTrue(json.loads(body)["status"]["auth_enabled"])
         status, headers, _ = self.request("GET", "/wisdom/login?next=types", headers=cookie)
         self.assertEqual((status, headers["Location"]), (303, "/wisdom/types"))
 
