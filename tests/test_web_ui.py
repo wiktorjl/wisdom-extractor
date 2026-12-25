@@ -357,6 +357,10 @@ class ServerTests(unittest.TestCase):
             self.assertIn('<base href="/">', page)
             self.assertIn('href="extension"', page)
             self.assertIn('href="settings"', page)
+            self.assertIn('id="library"', page)
+            self.assertIn('id="settings-drawer"', page)
+            self.assertIn('id="chat-empty"', page)
+            self.assertIn('id="chat-prompts"', page)
             # Sign-in is off by default, so there is nothing to sign out of.
             self.assertNotIn("Sign out", page)
             self.assertNotIn("__SIDEBAR_SIGNOUT__", page)
@@ -383,7 +387,15 @@ class ServerTests(unittest.TestCase):
             self.assertIn("javascript", response.headers["Content-Type"])
             js = response.read().decode("utf-8")
         self.assertIn("WisdomTheme", js)
+        self.assertIn("WisdomPrefs", js)
         self.assertIn("wisdom-theme", js)
+        self.assertIn("wisdom-prefs", js)
+
+        with urllib.request.urlopen(self.base + "/app.css") as response:
+            self.assertEqual(response.status, 200)
+            app_css = response.read().decode("utf-8")
+        for marker in (".settings-drawer", ".library-card", ".chat-row", ".chat-empty"):
+            self.assertIn(marker, app_css)
 
         with urllib.request.urlopen(self.base + "/favicon.svg") as response:
             self.assertEqual(response.status, 200)

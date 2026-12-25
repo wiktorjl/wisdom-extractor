@@ -17,55 +17,57 @@ __THEME_BOOT__
 <div class="app">
   <aside class="sidebar" id="sidebar" aria-label="History and navigation">
     <div class="sidebar-brand">
-      <div class="brand">
+      <a class="brand" href="./" id="brand-home" title="Library">
         <div class="brand-mark" aria-hidden="true">__BRAND_MARK__</div>
-        <div>
+        <div class="brand-copy">
           <h1 class="brand-name">Wisdom Extractor</h1>
           <p class="brand-sub">Article summaries</p>
         </div>
+      </a>
+      <div class="sidebar-brand-actions">
+        <button class="sidebar-collapse-btn" id="sidebar-collapse" type="button" aria-label="Collapse sidebar" aria-expanded="true" title="Collapse sidebar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/><path d="M4 5h16v14H4z"/></svg>
+        </button>
+        <button class="menu-btn" id="close-menu" type="button" aria-label="Close history">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
       </div>
-      <button class="menu-btn" id="close-menu" type="button" aria-label="Close history">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
-      </button>
     </div>
 
-    <button class="primary new-btn" id="new" type="button">
+    <button class="primary new-btn" id="new" type="button" title="New summary">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
       <span>New summary</span>
     </button>
 
-    <div class="history-head">
-      <div class="history-head-left">
-        <span>History</span>
-        <span class="history-count" id="history-count"></span>
+    <div class="history-panel" id="history-panel">
+      <div class="history-head">
+        <div class="history-head-left">
+          <span>History</span>
+          <span class="history-count" id="history-count"></span>
+        </div>
+        <button class="star-filter" id="filter-starred" type="button" aria-pressed="false" aria-label="Starred only" title="Show starred summaries only">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+          <span id="starred-count">Starred</span>
+        </button>
       </div>
-      <button class="star-filter" id="filter-starred" type="button" aria-pressed="false" aria-label="Starred only" title="Show starred summaries only">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-        <span id="starred-count">Starred</span>
-      </button>
+      <p class="history-usage" id="history-usage" hidden></p>
+      <div class="history-search-wrap" id="history-search-wrap" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+        <input class="history-search" id="history-search" type="search" placeholder="Filter history or #tag…" aria-label="Filter history; start a word with # to match a tag" autocomplete="off">
+      </div>
+      <div class="tag-filter" id="tag-filter" role="group" aria-label="Filter history by tag" hidden></div>
+      <div class="history-list" id="history-list"></div>
     </div>
-    <p class="history-usage" id="history-usage" hidden></p>
-    <div class="history-search-wrap" id="history-search-wrap" hidden>
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
-      <input class="history-search" id="history-search" type="search" placeholder="Filter history or #tag…" aria-label="Filter history; start a word with # to match a tag" autocomplete="off">
-    </div>
-    <div class="tag-filter" id="tag-filter" role="group" aria-label="Filter history by tag" hidden></div>
-    <div class="history-list" id="history-list"></div>
 
-    <nav class="sidebar-nav" aria-label="Workspace links">
-      <a class="nav-link" href="types">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
-        <span>Summary types</span>
-        <svg class="nav-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
-      </a>
-      <a class="nav-link" href="extension">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5"/><path d="M12 8.5h7.8M9 13.7L5.1 7M15 13.7L11.2 20.5"/></svg>
-        <span>Chrome extension</span>
-        <svg class="nav-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
-      </a>
+    <nav class="sidebar-nav" aria-label="Settings and account">
+      <button class="nav-link nav-button" id="open-settings" type="button" title="Settings (Ctrl+,)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h7M15 17h5"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="13" cy="17" r="2"/></svg>
+        <span>Settings</span>
+        <kbd class="nav-kbd">⌘,</kbd>
+      </button>
       <a class="nav-link" href="settings">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 11-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 11-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 110-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 112.83-2.83l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 114 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 112.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 110 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
-        <span>Settings</span>
+        <span>Server settings</span>
         <svg class="nav-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
       </a>
       __SIDEBAR_SIGNOUT__
@@ -88,7 +90,16 @@ __THEME_BOOT__
           </button>
           <div class="topbar-title" id="topbar-title">New summary</div>
         </div>
-        <div data-theme-picker></div>
+        <div class="topbar-right">
+          <button class="topbar-btn" id="topbar-library" type="button" title="Explore your library">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5.5A1.5 1.5 0 015.5 4H9a1.5 1.5 0 011.5 1.5V20a1 1 0 01-1 1h-4a1.5 1.5 0 01-1.5-1.5v-14z"/><path d="M10.5 7.5l4.8-3 3.7 6.4-6.2 10-2.3-1.4"/><path d="M14 10.5l4.5 1.8"/></svg>
+            <span>Library</span>
+          </button>
+          <button class="icon-btn topbar-icon-btn" id="topbar-settings" type="button" title="Settings (Ctrl+,)" aria-label="Open settings">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h7M15 17h5"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="13" cy="17" r="2"/></svg>
+          </button>
+          <div data-theme-picker></div>
+        </div>
       </header>
       <div class="session-banner" id="session-banner" role="alert" hidden>
         <span>Your session has ended.</span>
@@ -98,9 +109,16 @@ __THEME_BOOT__
 
     <div class="content" id="content">
       <section id="compose">
-        <p class="eyebrow">AI reading room</p>
-        <h2 class="display" id="compose-title" tabindex="-1">Turn an article into wisdom.</h2>
-        <p class="lede">Paste an article. The model identifies what kind of piece it is, then writes a structured summary using the technique that fits. You can also choose the template yourself.</p>
+        <div class="compose-hero">
+          <p class="eyebrow">AI reading room</p>
+          <h2 class="display" id="compose-title" tabindex="-1">Turn an article into wisdom.</h2>
+          <p class="lede">Paste an article. The model identifies what kind of piece it is, then writes a structured summary using the technique that fits. You can also choose the template yourself.</p>
+          <ul class="compose-features" aria-label="How Wisdom Extractor works">
+            <li><span class="feature-dot" aria-hidden="true"></span>Detects the article type</li>
+            <li><span class="feature-dot" aria-hidden="true"></span>Checks quotes against the source</li>
+            <li><span class="feature-dot" aria-hidden="true"></span>Saves everything to your library</li>
+          </ul>
+        </div>
         <div class="compose">
           <div class="editor-wrap">
             <label class="sr-only" for="text">Article text</label>
@@ -120,7 +138,6 @@ __THEME_BOOT__
                 </select>
               </span>
             </div>
-            <p class="template-hint" id="template-hint">Picks the type that fits the article.</p>
             <button class="primary" id="summarize" type="button">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2 4.5L18.5 9.5 14 11.5 12 16l-2-4.5-4.5-2L10 7.5 12 3z"/></svg>
               <span>Summarize</span>
@@ -132,12 +149,72 @@ __THEME_BOOT__
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 5l7 7-7 7"/></svg>
             </a>
           </div>
+          <p class="template-hint" id="template-hint">Picks the type that fits the article.</p>
           <div class="error" id="error" role="alert"></div>
           <button class="ghost retry" id="retry" type="button" hidden>Retry</button>
         </div>
       </section>
 
-      <section id="failed" class="summary-card" aria-labelledby="failed-title" hidden>
+      <section id="library" class="library" aria-labelledby="library-title" hidden>
+        <div class="library-hero">
+          <div>
+            <p class="eyebrow">Saved reading</p>
+            <h2 class="display" id="library-title" tabindex="-1">Your library</h2>
+            <p class="lede">Explore, search, and revisit every summary you have saved.</p>
+          </div>
+          <button class="primary library-new-btn" id="library-new" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+            <span>New summary</span>
+          </button>
+        </div>
+        <div class="library-overview" id="library-overview" aria-label="Library overview"></div>
+        <div class="library-toolbar">
+          <div class="library-search-wrap">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+            <input class="library-search" id="library-search" type="search" placeholder="Search titles, tags, or types…" aria-label="Search saved summaries" autocomplete="off">
+          </div>
+          <div class="library-controls">
+            <button class="chip-toggle" id="library-starred" type="button" aria-pressed="false">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+              <span>Starred</span>
+            </button>
+            <span class="select-wrap library-select">
+              <select id="library-genre" aria-label="Filter by summary type" autocomplete="off">
+                <option value="all">All types</option>
+              </select>
+            </span>
+            <span class="select-wrap library-select">
+              <select id="library-sort" aria-label="Sort library" autocomplete="off">
+                <option value="newest">Newest first</option>
+                <option value="oldest">Oldest first</option>
+                <option value="title">Title A–Z</option>
+                <option value="longest">Longest first</option>
+              </select>
+            </span>
+            <div class="view-toggle" role="group" aria-label="Library layout">
+              <button class="view-toggle-btn" id="library-view-grid" type="button" aria-pressed="true" title="Grid view" aria-label="Grid view">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+              </button>
+              <button class="view-toggle-btn" id="library-view-list" type="button" aria-pressed="false" title="List view" aria-label="List view">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+        <div class="library-tags" id="library-tags" role="group" aria-label="Filter by tag" hidden></div>
+        <div class="library-meta" id="library-meta" aria-live="polite"></div>
+        <div class="library-cards" id="library-cards"></div>
+        <div class="library-empty" id="library-empty" hidden>
+          <div class="library-empty-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A1.5 1.5 0 015.5 4H9a1.5 1.5 0 011.5 1.5V20a1 1 0 01-1 1h-4a1.5 1.5 0 01-1.5-1.5v-14z"/><path d="M10.5 7.5l4.8-3 3.7 6.4-6.2 10-2.3-1.4"/><path d="M14 10.5l4.5 1.8"/></svg>
+          </div>
+          <h3 id="library-empty-title">Your library is empty</h3>
+          <p id="library-empty-text">Summarize your first article and it will appear here, ready to revisit.</p>
+          <button class="primary" id="library-empty-action" type="button">New summary</button>
+        </div>
+      </section>
+
+      <section id="failed" class="summary-card failed-card" aria-labelledby="failed-title" hidden>
         <p class="eyebrow">Summary failed</p>
         <h2 id="failed-title" tabindex="-1"></h2>
         <p class="meta" id="failed-meta"></p>
@@ -201,17 +278,22 @@ __THEME_BOOT__
               <span class="tag-hint" id="tag-hint" hidden></span>
             </div>
             <div class="redo-actions" id="redo-actions" role="group" aria-label="Redo summary" hidden>
-              <button class="ghost" id="more-detail" type="button" hidden>More detail</button>
-              <button class="ghost" id="less-detail" type="button" hidden>Less detail</button>
-              <div class="template-field" id="redo-template-field" hidden>
-                <label for="redo-template">Template</label>
-                <span class="select-wrap">
-                  <select class="ghost" id="redo-template" aria-describedby="redo-hint" autocomplete="off">
+              <button class="icon-btn redo-icon-btn" id="more-detail" type="button" aria-label="More detail" title="More detail" hidden>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h8M4 12h6M4 17h8M18 9v6M15 12h6"/></svg>
+              </button>
+              <button class="icon-btn redo-icon-btn" id="less-detail" type="button" aria-label="Less detail" title="Less detail" hidden>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h8M4 12h6M4 17h8M15 12h6"/></svg>
+              </button>
+              <div class="template-field redo-template-field" id="redo-template-field" hidden>
+                <span class="select-wrap redo-select-wrap">
+                  <select class="redo-select" id="redo-template" aria-label="Summary template" aria-describedby="redo-hint" autocomplete="off">
                     <option value="auto">Auto-detect</option>
                     __TEMPLATE_OPTIONS__
                   </select>
                 </span>
-                <button class="ghost" id="regenerate" type="button" aria-describedby="redo-hint" disabled>Regenerate</button>
+                <button class="icon-btn redo-icon-btn redo-regenerate" id="regenerate" type="button" aria-label="Regenerate summary" title="Regenerate with this template" aria-describedby="redo-hint" disabled>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 11-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+                </button>
               </div>
             </div>
             <p class="redo-hint" id="redo-hint" hidden></p>
@@ -224,20 +306,54 @@ __THEME_BOOT__
             <div id="result-details"></div>
           </details>
           <div class="result-actions">
-            <button class="primary" id="copy" type="button">Copy summary</button>
-            <button class="ghost" id="download" type="button">Download .md</button>
-            <button class="ghost" id="again" type="button">New summary</button>
+            <button class="primary" id="copy" type="button">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 01-1-1V4a1 1 0 011-1h10a1 1 0 011 1v1"/></svg>
+              <span>Copy summary</span>
+            </button>
+            <button class="ghost" id="download" type="button">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
+              <span>Download .md</span>
+            </button>
+            <button class="ghost" id="again" type="button">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+              <span>New summary</span>
+            </button>
           </div>
         </article>
         <section class="chat" id="chat" aria-labelledby="chat-heading">
           <div class="chat-head">
-            <h3 id="chat-heading">Chat about this summary</h3>
+            <div class="chat-head-title">
+              <span class="chat-head-mark" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2 4.5L18.5 9.5 14 11.5 12 16l-2-4.5-4.5-2L10 7.5 12 3z"/><path d="M19 15l.8 1.8 1.7.7-1.7.7L19 20l-.8-1.8-1.7-.7 1.7-.7z"/></svg>
+              </span>
+              <div>
+                <h3 id="chat-heading">Chat about this summary</h3>
+                <p class="chat-hint" id="chat-hint"></p>
+              </div>
+            </div>
             <button class="ghost chat-clear" id="chat-clear" type="button" hidden>Clear chat</button>
           </div>
-          <p class="chat-hint" id="chat-hint"></p>
-          <div class="chat-log" id="chat-log" role="log" aria-live="off" aria-label="Conversation" tabindex="0" hidden>
-            <div id="chat-messages"></div>
-            <div id="chat-pending"></div>
+          <div class="chat-empty" id="chat-empty">
+            <div class="chat-empty-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8.5 8.5 0 01-12.5 7.5L4 21l1.5-4.5A8.5 8.5 0 1121 12z"/><path d="M12 8l1.6 3.4L17 13l-3.4 1.6L12 18l-1.6-3.4L7 13l3.4-1.6z"/></svg>
+            </div>
+            <p class="chat-empty-title">Ask anything about this article</p>
+            <p class="chat-empty-copy">Get explanations, counterarguments, examples, or a quick recap grounded in the summary and source.</p>
+            <div class="chat-prompts" id="chat-prompts" aria-label="Suggested questions">
+              <button class="chat-prompt" type="button" data-prompt="What are the three most important takeaways?">What are the three most important takeaways?</button>
+              <button class="chat-prompt" type="button" data-prompt="What evidence supports the main claim?">What evidence supports the main claim?</button>
+              <button class="chat-prompt" type="button" data-prompt="What is the strongest counterargument?">What is the strongest counterargument?</button>
+              <button class="chat-prompt" type="button" data-prompt="How could I apply this in practice?">How could I apply this in practice?</button>
+            </div>
+          </div>
+          <div class="chat-log-wrap" id="chat-log-wrap" hidden>
+            <div class="chat-log" id="chat-log" role="log" aria-live="off" aria-label="Conversation" tabindex="0" hidden>
+              <div id="chat-messages"></div>
+              <div id="chat-pending"></div>
+            </div>
+            <button class="chat-jump" id="chat-jump" type="button" aria-label="Scroll to latest answer" title="Scroll to latest" hidden>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg>
+            </button>
           </div>
           <div class="error" id="chat-error" role="alert"></div>
           <button class="ghost retry" id="chat-retry" type="button" hidden>Try again</button>
@@ -245,20 +361,177 @@ __THEME_BOOT__
             <div class="editor-wrap">
               <textarea class="chat-input" id="chat-input" rows="1" maxlength="__CHAT_MAX_CHARS__" placeholder="Ask a question…" aria-label="Ask a question about this summary" enterkeyhint="send"></textarea>
             </div>
-            <button class="primary" id="chat-send" type="submit">Ask</button>
+            <button class="primary" id="chat-send" type="submit">
+              <span>Ask</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 5l7 7-7 7"/></svg>
+            </button>
           </form>
-          <div class="chat-level" id="chat-level-row" hidden>
-            <label for="chat-level">Intelligence</label>
-            <span class="select-wrap">
-              <select class="ghost" id="chat-level" aria-describedby="chat-level-hint" autocomplete="off" data-labels="__CHAT_LEVEL_LABELS__"></select>
-            </span>
-            <span id="chat-level-hint"></span>
+          <div class="chat-compose-foot">
+            <span class="chat-kbd-hint"><kbd>Enter</kbd> to send · <kbd>Shift</kbd> + <kbd>Enter</kbd> for a new line</span>
+            <div class="chat-level" id="chat-level-row" hidden>
+              <label for="chat-level">Intelligence</label>
+              <span class="select-wrap">
+                <select class="ghost" id="chat-level" aria-describedby="chat-level-hint" autocomplete="off" data-labels="__CHAT_LEVEL_LABELS__"></select>
+              </span>
+              <span id="chat-level-hint"></span>
+            </div>
           </div>
         </section>
       </section>
     </div>
   </main>
 </div>
+
+<div class="settings-backdrop" id="settings-backdrop" hidden></div>
+<aside class="settings-drawer" id="settings-drawer" role="dialog" aria-modal="true" aria-labelledby="settings-title" tabindex="-1" hidden>
+  <header class="settings-head">
+    <div class="settings-head-title">
+      <span class="settings-head-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h7M15 17h5"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="13" cy="17" r="2"/></svg>
+      </span>
+      <div>
+        <h2 id="settings-title">Settings</h2>
+        <p>Personalize reading, library, and chat.</p>
+      </div>
+    </div>
+    <button class="icon-btn" id="settings-close" type="button" aria-label="Close settings" title="Close">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
+    </button>
+  </header>
+  <div class="settings-body">
+    <section class="settings-section" aria-labelledby="settings-appearance">
+      <div class="settings-section-head">
+        <h3 id="settings-appearance">Appearance</h3>
+        <span>Theme and reading comfort</span>
+      </div>
+      <div class="settings-field">
+        <div class="settings-label"><span>Color theme</span><small>Applied across every page.</small></div>
+        <div class="settings-themes" id="settings-themes" role="radiogroup" aria-label="Color theme"></div>
+      </div>
+      <div class="settings-field">
+        <div class="settings-label"><span>Reading font</span><small>Used for summaries and explanations.</small></div>
+        <div class="seg-control" role="radiogroup" aria-label="Reading font">
+          <button class="seg-btn" type="button" role="radio" aria-checked="true" data-pref="readingFont" data-value="sans">Sans</button>
+          <button class="seg-btn" type="button" role="radio" aria-checked="false" data-pref="readingFont" data-value="serif">Serif</button>
+        </div>
+      </div>
+      <div class="settings-grid-2">
+        <div class="settings-field">
+          <div class="settings-label"><span>Text size</span></div>
+          <div class="seg-control" role="radiogroup" aria-label="Text size">
+            <button class="seg-btn" type="button" role="radio" aria-checked="false" data-pref="readingSize" data-value="compact">Small</button>
+            <button class="seg-btn" type="button" role="radio" aria-checked="true" data-pref="readingSize" data-value="standard">Medium</button>
+            <button class="seg-btn" type="button" role="radio" aria-checked="false" data-pref="readingSize" data-value="large">Large</button>
+          </div>
+        </div>
+        <div class="settings-field">
+          <div class="settings-label"><span>Reading width</span></div>
+          <div class="seg-control" role="radiogroup" aria-label="Reading width">
+            <button class="seg-btn" type="button" role="radio" aria-checked="false" data-pref="readingWidth" data-value="focused">Focused</button>
+            <button class="seg-btn" type="button" role="radio" aria-checked="true" data-pref="readingWidth" data-value="comfortable">Balanced</button>
+            <button class="seg-btn" type="button" role="radio" aria-checked="false" data-pref="readingWidth" data-value="wide">Wide</button>
+          </div>
+        </div>
+      </div>
+      <div class="settings-preview" aria-hidden="true">
+        <span class="eyebrow">Live preview</span>
+        <p>Good writing turns a long article into a clear idea you can carry with you.</p>
+      </div>
+    </section>
+
+    <section class="settings-section" aria-labelledby="settings-workspace">
+      <div class="settings-section-head">
+        <h3 id="settings-workspace">Workspace &amp; library</h3>
+        <span>Navigation and saved summaries</span>
+      </div>
+      <div class="settings-field">
+        <div class="settings-label"><span>Sidebar density</span><small>How much room each history item takes.</small></div>
+        <div class="seg-control" role="radiogroup" aria-label="Sidebar density">
+          <button class="seg-btn" type="button" role="radio" aria-checked="true" data-pref="sidebarDensity" data-value="comfortable">Comfortable</button>
+          <button class="seg-btn" type="button" role="radio" aria-checked="false" data-pref="sidebarDensity" data-value="compact">Compact</button>
+        </div>
+      </div>
+      <label class="toggle-row">
+        <span class="toggle-copy"><strong>Collapse sidebar</strong><small>Keep navigation compact while you read.</small></span>
+        <input class="switch-input" type="checkbox" data-pref-bool="sidebarCollapsed">
+        <span class="switch-track" aria-hidden="true"></span>
+      </label>
+      <div class="settings-field settings-inline">
+        <div class="settings-label">
+          <label for="pref-default-template">Default summary template</label>
+          <small>Pre-selected when you start a new summary.</small>
+        </div>
+        <span class="select-wrap settings-select-wrap">
+          <select class="ghost" id="pref-default-template" aria-label="Default summary template" autocomplete="off">
+            <option value="auto">Auto-detect</option>
+            __TEMPLATE_OPTIONS__
+          </select>
+        </span>
+      </div>
+      <div class="settings-field">
+        <div class="settings-label"><span>Library layout</span><small>How saved summaries are arranged.</small></div>
+        <div class="seg-control" role="radiogroup" aria-label="Library layout">
+          <button class="seg-btn" type="button" role="radio" aria-checked="true" data-pref="libraryView" data-value="grid">Grid cards</button>
+          <button class="seg-btn" type="button" role="radio" aria-checked="false" data-pref="libraryView" data-value="list">Compact list</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="settings-section" aria-labelledby="settings-chat">
+      <div class="settings-section-head">
+        <h3 id="settings-chat">AI chat</h3>
+        <span>Conversation layout and prompts</span>
+      </div>
+      <div class="settings-field">
+        <div class="settings-label"><span>Chat layout</span><small>Place chat beside the summary on wide screens, or below it.</small></div>
+        <div class="seg-control" role="radiogroup" aria-label="Chat layout">
+          <button class="seg-btn" type="button" role="radio" aria-checked="true" data-pref="chatLayout" data-value="split">Side by side</button>
+          <button class="seg-btn" type="button" role="radio" aria-checked="false" data-pref="chatLayout" data-value="stacked">Below summary</button>
+        </div>
+      </div>
+      <label class="toggle-row">
+        <span class="toggle-copy"><strong>Starter prompts</strong><small>Show suggested questions in an empty chat.</small></span>
+        <input class="switch-input" type="checkbox" data-pref-bool="chatPrompts" checked>
+        <span class="switch-track" aria-hidden="true"></span>
+      </label>
+      <p class="settings-note">Chats are saved with each summary. Reopening a summary resumes the conversation where you left off.</p>
+    </section>
+
+    <section class="settings-section" aria-labelledby="settings-tools">
+      <div class="settings-section-head">
+        <h3 id="settings-tools">Tools</h3>
+        <span>Guides and browser extension</span>
+      </div>
+      <div class="settings-links">
+        <a class="settings-link" href="types">
+          <span class="settings-link-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+          </span>
+          <span class="settings-link-copy">
+            <strong>Summary types</strong>
+            <small>How each article type is summarized.</small>
+          </span>
+          <svg class="settings-link-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+        </a>
+        <a class="settings-link" href="extension">
+          <span class="settings-link-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5"/><path d="M12 8.5h7.8M9 13.7L5.1 7M15 13.7L11.2 20.5"/></svg>
+          </span>
+          <span class="settings-link-copy">
+            <strong>Chrome extension</strong>
+            <small>Summarize pages right in the browser.</small>
+          </span>
+          <svg class="settings-link-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+        </a>
+      </div>
+    </section>
+  </div>
+  <footer class="settings-foot">
+    <button class="ghost" id="settings-reset" type="button">Reset preferences</button>
+    <button class="primary" id="settings-done" type="button">Done</button>
+  </footer>
+</aside>
+
 <div class="notice" id="notice" hidden>
   <span id="notice-text" role="alert"></span>
   <button class="ghost" id="notice-action" type="button" hidden></button>

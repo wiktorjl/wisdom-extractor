@@ -13,6 +13,14 @@
   var historyLimit = 0;
   var historyRequests = 0;
   var historyShown = 0;
+  var historyLoaded = false;
+  var historyLoadError = false;
+  var libraryQuery = "";
+  var libraryStarred = false;
+  var libraryGenre = "all";
+  var librarySort = "newest";
+  var libraryTag = "";
+  var libraryEmptyMode = "create";
   var listEditsInFlight = 0;
   var listEditsDone = 0;
   var pollTimer = null;
@@ -41,7 +49,8 @@
   var SUBMISSIONS_KEY = "wisdom-submissions";
   var AUTO_HINT = "Picks the type that fits the article.";
   var VIEW_HEADINGS = {
-    compose: "compose-title", failed: "failed-title", loading: "loading-title", result: "result-title"
+    compose: "compose-title", library: "library-title", failed: "failed-title",
+    loading: "loading-title", result: "result-title"
   };
   var CHAT_LEVEL_LABELS = JSON.parse($("chat-level").dataset.labels || "{}");
   var CHAT_LEVEL_KEY = "wisdom-chat-level";
@@ -65,6 +74,9 @@
   var followFocus = false;
   var shownId = null;
   var urlId = "";
+  var urlLibrary = false;
+  var settingsReturnFocus = null;
+  var settingsPreviousInert = null;
   var stageText = "";
   var announceTimer = null;
   var draftTimer = null;
@@ -150,6 +162,51 @@
     return FINAL_STATUSES.indexOf(err.status) === -1;
   }
 
+  // -- preferences --
+
+  function prefValue(key, fallback) {
+    try {
+      if (window.WisdomPrefs && typeof window.WisdomPrefs.get === "function") {
+        var value = window.WisdomPrefs.get(key);
+        if (value !== undefined && value !== null) return value;
+      }
+    } catch (e) {}
+    var root = document.documentElement;
+    if (root && root.dataset) {
+      var raw = root.dataset[key];
+      if (raw === "true") return true;
+      if (raw === "false") return false;
+      if (typeof raw === "string" && raw && raw !== "undefined") return raw;
+    }
+    return fallback;
+  }
+
+  function setPrefs(patch) {
+    try {
+      if (window.WisdomPrefs && typeof window.WisdomPrefs.set === "function") {
+        window.WisdomPrefs.set(patch);
+        return;
+      }
+    } catch (e) {}
+    var root = document.documentElement;
+    if (!root) return;
+    Object.keys(patch).forEach(function (key) {
+      var value = patch[key];
+      root.dataset[key] = typeof value === "boolean" ? (value ? "true" : "false") : String(value);
+    });
+    applyPrefsToUI();
+    if (settingsOpen()) syncSettings();
+  }
+
+  function sidebarCollapsedPref() { return prefValue("sidebarCollapsed", false) === true; }
+  function chatPromptsEnabled() { return prefValue("chatPrompts", true) !== false; }
+  function libraryMode() { return prefValue("libraryView", "grid") === "list" ? "list" : "grid"; }
+  function preferredTemplate() {
+    var key = prefValue("defaultTemplate", "auto");
+    if (key === "auto") key = defaultTemplate;
+    return key !== "auto" && GENRE_LABELS[key] ? key : "auto";
+  }
+
   // -- messages, views, and the address --
 
   // For screen readers: what the visible page shows without moving focus.
@@ -177,11 +234,19 @@
     button.hidden = !retry;
   }
 
+  function updateNavActive(next) {
+    var topLib = $("topbar-library");
+    if (topLib) topLib.setAttribute("aria-pressed", next === "library" ? "true" : "false");
+  }
+
   function setView(next) {
     Object.keys(VIEW_HEADINGS).forEach(function (id) { $(id).hidden = id !== next; });
     view = next;
+    $("content").dataset.view = next;
+    updateNavActive(next);
     var name = $("topbar-title").textContent;
-    document.title = (next === "result" ? name + " · " : next === "failed" ? "Failed: " + name + " · " :
+    document.title = (next === "result" ? name + " · " : next === "library" ? "Library · " :
+      next === "failed" ? "Failed: " + name + " · " :
       next === "loading" ? "Summarizing… · " : "") + "Wisdom Extractor";
     var key = next + ":" + ((current && current.id) || "");
     var changed = key !== viewKey;
@@ -211,22 +276,38 @@
     return match ? match[1] : "";
   }
 
+  function isLibraryHash() {
+    return window.location.hash === "#library";
+  }
+
   // Shows the open entry as #s/<id>, so that reload, Back, and bookmarks work.
   function setUrl(id, replace) {
     id = id || "";
-    if (id === urlId) return;
+    if (id === urlId && !urlLibrary) return;
     urlId = id;
+    urlLibrary = false;
     // Spelled out because a bare "#…" would resolve against <base>.
     var url = window.location.pathname + window.location.search + (id ? "#s/" + id : "");
     window.history[replace ? "replaceState" : "pushState"](null, "", url);
   }
 
+  function setLibraryUrl(replace) {
+    if (urlLibrary && !urlId) return;
+    urlId = "";
+    urlLibrary = true;
+    var url = window.location.pathname + window.location.search + "#library";
+    window.history[replace ? "replaceState" : "pushState"](null, "", url);
+  }
+
   function followUrl() {
     var id = idFromUrl();
-    if (id === urlId) return;
+    var library = isLibraryHash();
+    if (id === urlId && library === urlLibrary) return;
     urlId = id;
+    urlLibrary = library;
     followFocus = true;
     if (id) openEntry(id);
+    else if (library) activateLibrary();
     else showCompose();
   }
 
@@ -236,6 +317,32 @@
     if (text !== undefined) node.textContent = text;
     return node;
   }
+
+  function icon(pathData, className) {
+    var ns = "http://www.w3.org/2000/svg";
+    var svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "2");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    svg.setAttribute("aria-hidden", "true");
+    if (className) svg.setAttribute("class", className);
+    var path = document.createElementNS(ns, "path");
+    path.setAttribute("d", pathData);
+    svg.appendChild(path);
+    return svg;
+  }
+
+  var ICON = {
+    arrowRight: "M5 12h14M13 5l7 7-7 7",
+    sparkle: "M12 3l2 4.5L18.5 9.5 14 11.5 12 16l-2-4.5-4.5-2L10 7.5 12 3z",
+    user: "M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2M12 11a4 4 0 100-8 4 4 0 000 8z",
+    check: "M20 6L9 17l-5-5",
+    download: "M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3",
+    plus: "M12 5v14M5 12h14"
+  };
 
   function starIcon(filled) {
     var ns = "http://www.w3.org/2000/svg";
@@ -376,7 +483,7 @@
       defaultTemplate = GENRE_LABELS[defaults.template] ? defaults.template : "auto";
       defaultChatLevel = CHAT_LEVEL_LABELS[defaults.chat_level] ? defaults.chat_level : null;
       if (!templateTouched && view === "compose" && !$("text").value.trim()) {
-        setTemplate("template", defaultTemplate);
+        setTemplate("template", preferredTemplate());
       }
       chatLevels = cfg.chat_levels || [];
       renderChatLevel();
@@ -419,6 +526,7 @@
     }
     historySignature = "";
     renderHistoryList();
+    if (view === "library") renderLibrary();
   }
 
   function toggleStar(id, starred) {
@@ -506,6 +614,7 @@
     }
     historySignature = "";
     renderHistoryList();
+    if (view === "library") renderLibrary();
   }
 
   // Saves run one at a time so the last change the reader made wins.
@@ -830,6 +939,311 @@
     });
   }
 
+  // -- library view --
+
+  function toneFor(item) {
+    var key = String(item.genre || item.id || "x");
+    var hash = 0;
+    for (var i = 0; i < key.length; i += 1) hash = (hash * 31 + key.charCodeAt(i)) % 997;
+    return (hash % 4) + 1;
+  }
+
+  function renderLibraryOverview() {
+    var host = $("library-overview");
+    host.textContent = "";
+    if (!historyLoaded) return;
+    var done = allHistoryItems.filter(function (item) {
+      return item.status !== "processing" && item.status !== "error";
+    });
+    var starredCount = allHistoryItems.filter(function (item) { return !!item.starred; }).length;
+    var tags = tagCounts(allHistoryItems).length;
+    var words = done.reduce(function (sum, item) { return sum + (Number(item.word_count) || 0); }, 0);
+    var minutes = words ? Math.max(1, Math.round(words / 230)) : 0;
+    function addStat(value, label) {
+      var stat = el("span", "lib-stat");
+      stat.appendChild(el("strong", "", String(value)));
+      stat.appendChild(el("span", "", label));
+      host.appendChild(stat);
+    }
+    addStat(allHistoryItems.length, allHistoryItems.length === 1 ? "summary" : "summaries");
+    addStat(starredCount, "starred");
+    addStat(tags, tags === 1 ? "tag" : "tags");
+    if (minutes) addStat(minutes + " min", "of reading");
+  }
+
+  function renderLibraryGenreSelect() {
+    var select = $("library-genre");
+    var genres = {};
+    allHistoryItems.forEach(function (item) {
+      var key = item.genre || item.genre_label || "other";
+      if (!genres[key]) genres[key] = item.genre_label || key;
+    });
+    var keys = Object.keys(genres).sort(function (a, b) {
+      return genres[a].localeCompare(genres[b]);
+    });
+    select.textContent = "";
+    var all = el("option", "", "All types");
+    all.value = "all";
+    select.appendChild(all);
+    keys.forEach(function (key) {
+      var option = el("option", "", genres[key]);
+      option.value = key;
+      select.appendChild(option);
+    });
+    if (libraryGenre !== "all" && !genres[libraryGenre]) libraryGenre = "all";
+    select.value = libraryGenre;
+  }
+
+  function renderLibraryTags() {
+    var host = $("library-tags");
+    host.textContent = "";
+    var counts = tagCounts(allHistoryItems);
+    if (libraryTag && !counts.some(function (entry) { return entry.tag === libraryTag; })) libraryTag = "";
+    host.hidden = !counts.length;
+    counts.forEach(function (entry) {
+      var chip = el("button", "library-tag" + (libraryTag === entry.tag ? " active" : ""));
+      chip.type = "button";
+      chip.setAttribute("aria-pressed", libraryTag === entry.tag ? "true" : "false");
+      chip.title = libraryTag === entry.tag ? "Clear tag filter" : "Filter by #" + entry.tag;
+      chip.appendChild(el("span", "", "#" + entry.tag));
+      chip.appendChild(el("span", "library-tag-count", String(entry.count)));
+      chip.addEventListener("click", function () {
+        libraryTag = libraryTag === entry.tag ? "" : entry.tag;
+        renderLibrary();
+      });
+      host.appendChild(chip);
+    });
+  }
+
+  function libraryTime(item) {
+    var parsed = item.created_at ? Date.parse(item.created_at) : NaN;
+    return isFinite(parsed) ? parsed : 0;
+  }
+
+  function libraryFilteredItems() {
+    var query = String(libraryQuery || "").trim().toLowerCase();
+    var items = allHistoryItems.filter(function (item) {
+      if (libraryStarred && !item.starred) return false;
+      if (libraryGenre !== "all" && (item.genre || item.genre_label || "other") !== libraryGenre) return false;
+      if (libraryTag && (item.tags || []).indexOf(libraryTag) === -1) return false;
+      if (!query) return true;
+      var hay = ((item.title || "") + " " + (item.genre_label || "") + " " +
+        (item.source_type || "") + " " + (item.source_url || "") + " " +
+        (item.tags || []).join(" ")).toLowerCase();
+      return hay.indexOf(query) !== -1;
+    });
+    return items.slice().sort(function (a, b) {
+      if (librarySort === "oldest") return libraryTime(a) - libraryTime(b);
+      if (librarySort === "title") {
+        return String(a.title || "").localeCompare(String(b.title || ""), undefined, { sensitivity: "base" });
+      }
+      if (librarySort === "longest") return (Number(b.word_count) || 0) - (Number(a.word_count) || 0);
+      return libraryTime(b) - libraryTime(a);
+    });
+  }
+
+  function libraryCard(item) {
+    var card = el("article", "library-card");
+    card.classList.add("tone-" + toneFor(item));
+    card.dataset.id = item.id;
+    if (item.status === "processing") card.classList.add("processing");
+    if (item.status === "error") card.classList.add("failed");
+    if (item.starred) card.classList.add("starred");
+
+    var top = el("div", "lc-top");
+    top.appendChild(el("span", "lc-badge",
+      item.genre_label || (item.status === "error" ? "Failed" : item.status === "processing" ? "Processing" : "Summary")));
+    if (item.source_type === "youtube") top.appendChild(el("span", "lc-source", "YouTube"));
+    var star = el("button", "lc-icon-btn lc-star" + (item.starred ? " starred" : ""));
+    star.type = "button";
+    star.title = item.starred ? "Remove star" : "Star";
+    star.setAttribute("aria-pressed", item.starred ? "true" : "false");
+    star.setAttribute("aria-label", "Star “" + (item.title || "Summary") + "”");
+    star.appendChild(starIcon(!!item.starred));
+    if (item.status === "processing") star.disabled = true;
+    else star.addEventListener("click", function (event) {
+      if (event && typeof event.stopPropagation === "function") event.stopPropagation();
+      toggleStar(item.id, !item.starred);
+    });
+    top.appendChild(star);
+    card.appendChild(top);
+
+    var title = el("h3", "lc-title");
+    var open = el("button", "lc-open", item.title || "Summary");
+    open.type = "button";
+    open.title = item.title || "Summary";
+    open.addEventListener("click", function () { openEntry(item.id); });
+    title.appendChild(open);
+    card.appendChild(title);
+
+    var metaBits = [];
+    if (item.status === "processing") {
+      metaBits.push("Working…");
+    } else if (item.status === "error") {
+      metaBits.push("Failed");
+      if (item.created_at) metaBits.push(fmtDate(item.created_at));
+    } else {
+      if (item.created_at) metaBits.push(fmtDate(item.created_at));
+      if (item.word_count) metaBits.push(Number(item.word_count).toLocaleString() + " words");
+      if (item.detail && DETAIL_LABELS[item.detail]) metaBits.push(DETAIL_LABELS[item.detail]);
+      if (typeof item.cost_usd === "number") metaBits.push(money(item.cost_usd));
+    }
+    card.appendChild(el("p", "lc-meta", metaBits.join(" · ")));
+
+    if (item.tags && item.tags.length) {
+      var tags = el("div", "lc-tags");
+      item.tags.forEach(function (tag) {
+        var chip = el("button", "lc-tag", "#" + tag);
+        chip.type = "button";
+        chip.title = "Filter by #" + tag;
+        chip.addEventListener("click", function () {
+          libraryTag = libraryTag === tag ? "" : tag;
+          renderLibrary();
+        });
+        tags.appendChild(chip);
+      });
+      card.appendChild(tags);
+    }
+
+    var foot = el("div", "lc-foot");
+    var read = el("button", "lc-read");
+    read.type = "button";
+    read.appendChild(el("span", "", "Read summary"));
+    read.appendChild(icon(ICON.arrowRight));
+    read.addEventListener("click", function () { openEntry(item.id); });
+    foot.appendChild(read);
+    var href = safeHttpUrl(item.source_url);
+    if (href) {
+      var link = el("a", "lc-source-link", "Source ↗");
+      link.href = href;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      foot.appendChild(link);
+    }
+    if (item.status !== "processing") {
+      var del = el("button", "lc-icon-btn lc-del");
+      del.type = "button";
+      del.title = "Delete";
+      del.setAttribute("aria-label", "Delete “" + (item.title || "Summary") + "”");
+      del.appendChild(delIcon());
+      del.addEventListener("click", function (event) {
+        if (event && typeof event.stopPropagation === "function") event.stopPropagation();
+        deleteEntry(item);
+      });
+      foot.appendChild(del);
+    }
+    card.appendChild(foot);
+    return card;
+  }
+
+  function renderLibrary() {
+    if (!$("library")) return;
+    var mode = libraryMode();
+    var cards = $("library-cards");
+    var empty = $("library-empty");
+    var overview = $("library-overview");
+    var metaHost = $("library-meta");
+    var gridBtn = $("library-view-grid");
+    var listBtn = $("library-view-list");
+    if (gridBtn) gridBtn.setAttribute("aria-pressed", mode === "grid" ? "true" : "false");
+    if (listBtn) listBtn.setAttribute("aria-pressed", mode === "list" ? "true" : "false");
+    cards.className = "library-cards" + (mode === "list" ? " is-list" : "");
+    if (!historyLoaded) {
+      cards.textContent = "";
+      overview.textContent = "";
+      metaHost.textContent = "";
+      empty.hidden = false;
+      if (historyLoadError) {
+        libraryEmptyMode = "retry";
+        $("library-empty-title").textContent = "Could not load your library";
+        $("library-empty-text").textContent = "The server could not be reached. Check your connection and try again.";
+        $("library-empty-action").hidden = false;
+        $("library-empty-action").textContent = "Try again";
+      } else {
+        libraryEmptyMode = "loading";
+        $("library-empty-title").textContent = "Loading your library…";
+        $("library-empty-text").textContent = "Fetching your saved summaries.";
+        $("library-empty-action").hidden = true;
+      }
+      renderLibraryGenreSelect();
+      renderLibraryTags();
+      return;
+    }
+    renderLibraryOverview();
+    renderLibraryGenreSelect();
+    renderLibraryTags();
+    var items = libraryFilteredItems();
+    var total = allHistoryItems.length;
+    cards.textContent = "";
+    metaHost.textContent = total
+      ? (items.length === total
+        ? total + (total === 1 ? " summary" : " summaries")
+        : "Showing " + items.length + " of " + total + (total === 1 ? " summary" : " summaries"))
+      : "";
+    if (!total) {
+      libraryEmptyMode = "create";
+      $("library-empty-title").textContent = "Your library is empty";
+      $("library-empty-text").textContent = "Summarize your first article and it will appear here, ready to revisit.";
+      $("library-empty-action").hidden = false;
+      $("library-empty-action").textContent = "New summary";
+      empty.hidden = false;
+      return;
+    }
+    if (!items.length) {
+      libraryEmptyMode = "clear";
+      $("library-empty-title").textContent = "No matching summaries";
+      $("library-empty-text").textContent = "Try a different search, type, tag, or turn off the starred filter.";
+      $("library-empty-action").hidden = false;
+      $("library-empty-action").textContent = "Clear filters";
+      empty.hidden = false;
+      return;
+    }
+    empty.hidden = true;
+    items.forEach(function (item) { cards.appendChild(libraryCard(item)); });
+  }
+
+  function resetLibraryFilters() {
+    libraryQuery = "";
+    libraryStarred = false;
+    libraryGenre = "all";
+    librarySort = "newest";
+    libraryTag = "";
+    $("library-search").value = "";
+    $("library-starred").setAttribute("aria-pressed", "false");
+    $("library-sort").value = "newest";
+    renderLibrary();
+  }
+
+  function libraryEmptyAction() {
+    if (libraryEmptyMode === "clear") resetLibraryFilters();
+    else if (libraryEmptyMode === "create") newSummary();
+    else if (libraryEmptyMode === "retry") {
+      historyLoadError = false;
+      renderLibrary();
+      loadHistory(true);
+    }
+  }
+
+  function activateLibrary() {
+    closeSidebar();
+    viewToken += 1;
+    stopLoading();
+    current = null;
+    settleSubmissions();
+    $("topbar-title").textContent = "Library";
+    showError("");
+    showError("", true);
+    setView("library");
+    renderLibrary();
+    loadHistory();
+  }
+
+  function showLibrary() {
+    activateLibrary();
+    setLibraryUrl(false);
+    scrollToTop();
+  }
+
   // What the list shows besides the entries themselves.
   function listContext() {
     return JSON.stringify([current && current.id, new Date().toDateString()]);
@@ -858,6 +1272,8 @@
       if (!force && signature === historySignature) return;
       historySignature = signature;
       allHistoryItems = items;
+      historyLoaded = true;
+      historyLoadError = false;
       if (view !== "compose") settleSubmissions();
       if (current && current.id) {
         var match = items.find(function (item) { return item.id === current.id; });
@@ -874,7 +1290,14 @@
       }
       renderHistoryList();
       renderTagSuggestions();
-    }).catch(function () {});
+      renderLibrary();
+    }).catch(function (err) {
+      if (err && err.name === "AbortError") return;
+      if (!historyLoaded) {
+        historyLoadError = true;
+        renderLibrary();
+      }
+    });
   }
 
   function renderMeta(host, bits, url) {
@@ -1065,7 +1488,9 @@
       resetChatLevel(current.chat);
     }
     $("chat").hidden = !current.id;
+    $("result").classList.toggle("with-chat", !!current.id);
     chatSignature = "";
+    syncChatPrompts();
     applyChat(current.id, chatToken, current.chat || { messages: [], pending: null, has_source: true });
   }
 
@@ -1126,13 +1551,66 @@
     if (input.scrollHeight) input.style.height = Math.min(input.scrollHeight, 180) + "px";
   }
 
-  function chatBubble(role, text, message) {
+  function syncChatPrompts() {
+    var prompts = $("chat-prompts");
+    if (prompts) prompts.hidden = !chatPromptsEnabled();
+  }
+
+  function updateChatJump() {
+    var log = $("chat-log");
+    var jump = $("chat-jump");
+    if (!jump) return;
+    var above = typeof log.scrollHeight === "number" &&
+      log.scrollHeight - log.scrollTop - log.clientHeight > 120;
+    jump.hidden = log.hidden || !above;
+  }
+
+  function copyChatText(text, button) {
+    copyText(text).then(function () {
+      button.textContent = "Copied";
+      announce("Copied answer");
+      setTimeout(function () { button.textContent = "Copy"; }, 1400);
+    }).catch(function () {
+      button.textContent = "Copy failed";
+      setTimeout(function () { button.textContent = "Copy"; }, 1800);
+    });
+  }
+
+  function setChatInputValue(text) {
+    var input = $("chat-input");
+    input.value = text;
+    if (current && current.id) chatDrafts[current.id] = text;
+    sizeChatInput();
+    updateChatForm();
+    input.focus();
+    if (typeof input.setSelectionRange === "function") {
+      input.setSelectionRange(text.length, text.length);
+    }
+  }
+
+  function chatBubble(role, text, message, waiting) {
+    var row = el("div", "chat-row " + role);
+    var avatar = el("div", "chat-avatar " + role);
+    avatar.setAttribute("aria-hidden", "true");
+    avatar.appendChild(icon(role === "assistant" ? ICON.sparkle : ICON.user));
+    var wrap = el("div", "chat-bubble-wrap");
     var bubble = el("div", "chat-msg " + role, text);
     var bits = [];
     if (message && CHAT_LEVEL_LABELS[message.level]) bits.push(CHAT_LEVEL_LABELS[message.level]);
     if (message && typeof message.cost_usd === "number") bits.push(money(message.cost_usd));
     if (bits.length) bubble.appendChild(el("span", "chat-meta", bits.join(" · ")));
-    return bubble;
+    wrap.appendChild(bubble);
+    if (role === "assistant" && text && !waiting) {
+      var copy = el("button", "chat-copy", "Copy");
+      copy.type = "button";
+      copy.title = "Copy answer";
+      copy.setAttribute("aria-label", "Copy answer");
+      copy.addEventListener("click", function () { copyChatText(text, copy); });
+      wrap.appendChild(copy);
+    }
+    row.appendChild(avatar);
+    row.appendChild(wrap);
+    return row;
   }
 
   function showChatNote(text) {
@@ -1161,12 +1639,17 @@
     var pending = state.pending;
     var running = !!pending && pending.status === "running";
     var log = $("chat-log");
+    var wrap = $("chat-log-wrap");
     var wasHidden = log.hidden;
     // Follow the answer unless the reader scrolled up to an earlier one.
     var follow = wasHidden || log.scrollHeight - log.scrollTop - log.clientHeight < 60;
-    log.hidden = !messages.length && !pending;
+    var hasConversation = !!(messages.length || pending);
+    log.hidden = !hasConversation;
+    wrap.hidden = !hasConversation;
     log.setAttribute("aria-busy", running ? "true" : "false");
-    $("chat-clear").hidden = log.hidden;
+    $("chat-clear").hidden = !hasConversation;
+    $("chat-empty").hidden = hasConversation;
+    syncChatPrompts();
     $("chat-hint").textContent = state.has_source === false
       ? "This summary was saved without its source, so answers draw on the summary alone."
       : "Answers draw on the summary and the full original source.";
@@ -1184,11 +1667,16 @@
     host.textContent = "";
     if (pending) {
       host.appendChild(chatBubble("user", pending.question));
-      if (running) host.appendChild(chatBubble(pending.draft ? "assistant" : "assistant waiting", pending.draft || "Thinking…"));
+      if (running) {
+        host.appendChild(chatBubble(
+          pending.draft ? "assistant" : "assistant waiting",
+          pending.draft || "Thinking…", null, true));
+      }
     }
     showChatError(pending && pending.status === "error" ? pending.error : "",
       pending && pending.status === "error" ? function () { sendChat(pending.question); } : null);
     if (follow) log.scrollTop = log.scrollHeight;
+    updateChatJump();
     updateChatForm();
     if (running) chatTimer = setTimeout(function () { pollChat(id, token, 0); }, pending.draft ? 400 : 700);
     if (wasRunning && !pending && messages.length) announce("Answer ready");
@@ -1382,6 +1870,7 @@
       var free = !active || active === document.body || $("history-list").contains(active);
       historySignature = "";
       renderHistoryList();
+      if (view === "library") renderLibrary();
       if (free) restoreListFocus({ id: id, index: index });
       announce("Summary deleted");
     }).catch(function (err) {
@@ -1642,6 +2131,222 @@
     });
   }
 
+  // -- settings panel --
+
+  function settingsOpen() {
+    var drawer = $("settings-drawer");
+    return !!(drawer && !drawer.hidden);
+  }
+
+  function eachNode(selector, fn) {
+    if (typeof document.querySelectorAll !== "function") return;
+    Array.prototype.forEach.call(document.querySelectorAll(selector), fn);
+  }
+
+  function currentPrefs() {
+    if (window.WisdomPrefs && typeof window.WisdomPrefs.getAll === "function") {
+      try { return window.WisdomPrefs.getAll(); } catch (e) {}
+    }
+    return {
+      readingFont: prefValue("readingFont", "sans"),
+      readingSize: prefValue("readingSize", "standard"),
+      readingWidth: prefValue("readingWidth", "comfortable"),
+      sidebarDensity: prefValue("sidebarDensity", "comfortable"),
+      chatLayout: prefValue("chatLayout", "split"),
+      libraryView: prefValue("libraryView", "grid"),
+      chatPrompts: prefValue("chatPrompts", true),
+      sidebarCollapsed: prefValue("sidebarCollapsed", false),
+      defaultTemplate: prefValue("defaultTemplate", "auto")
+    };
+  }
+
+  function buildSettingsThemes() {
+    var host = $("settings-themes");
+    if (!host || !window.WisdomTheme || !window.WisdomTheme.themes) return;
+    if (host.children && host.children.length) return;
+    host.textContent = "";
+    window.WisdomTheme.themes.forEach(function (t) {
+      var btn = el("button", "settings-theme-card");
+      btn.type = "button";
+      btn.setAttribute("role", "radio");
+      btn.setAttribute("aria-checked", "false");
+      btn.dataset.themeChoice = t.id;
+      var preview = el("span", "stc-preview");
+      preview.style.background = t.bg;
+      var card = el("span", "stc-card");
+      card.style.background = t.card || "linear-gradient(135deg,#ffffff 50%,#171b27 50%)";
+      var accent = el("span", "stc-accent");
+      accent.style.background = t.accent;
+      preview.appendChild(card);
+      preview.appendChild(accent);
+      var meta = el("span", "stc-meta");
+      meta.appendChild(el("span", "stc-name", t.label));
+      meta.appendChild(el("span", "stc-desc", t.desc));
+      btn.appendChild(preview);
+      btn.appendChild(meta);
+      btn.appendChild(icon(ICON.check, "stc-check"));
+      btn.addEventListener("click", function () {
+        if (window.WisdomTheme) window.WisdomTheme.setTheme(t.id);
+        syncSettingsThemes();
+      });
+      host.appendChild(btn);
+    });
+  }
+
+  function syncSettingsThemes() {
+    var host = $("settings-themes");
+    if (!host || !window.WisdomTheme) return;
+    var pref = window.WisdomTheme.getPreference();
+    var children = host.children || [];
+    Array.prototype.forEach.call(children, function (child) {
+      if (!child || !child.dataset || !child.dataset.themeChoice) return;
+      child.setAttribute("aria-checked", child.dataset.themeChoice === pref ? "true" : "false");
+    });
+  }
+
+  function syncSettings() {
+    var prefs = currentPrefs();
+    eachNode("#settings-drawer [data-pref]", function (btn) {
+      btn.setAttribute("aria-checked", prefs[btn.dataset.pref] === btn.dataset.value ? "true" : "false");
+    });
+    eachNode("#settings-drawer [data-pref-bool]", function (input) {
+      input.checked = !!prefs[input.dataset.prefBool];
+    });
+    var select = $("pref-default-template");
+    if (select) select.value = prefs.defaultTemplate || "auto";
+    syncSettingsThemes();
+  }
+
+  function syncSidebarToggle() {
+    var collapsed = sidebarCollapsedPref();
+    var btn = $("sidebar-collapse");
+    if (!btn) return;
+    btn.setAttribute("aria-expanded", collapsed ? "false" : "true");
+    var label = collapsed ? "Expand sidebar" : "Collapse sidebar";
+    btn.setAttribute("aria-label", label);
+    btn.title = label;
+  }
+
+  function syncLibraryViewButtons() {
+    var mode = libraryMode();
+    var grid = $("library-view-grid");
+    var list = $("library-view-list");
+    if (grid) grid.setAttribute("aria-pressed", mode === "grid" ? "true" : "false");
+    if (list) list.setAttribute("aria-pressed", mode === "list" ? "true" : "false");
+  }
+
+  function applyPrefsToUI() {
+    syncSidebarToggle();
+    syncChatPrompts();
+    syncLibraryViewButtons();
+    if (view === "library") renderLibrary();
+    if (view === "compose" && !$("text").value) setTemplate("template", preferredTemplate());
+    if (settingsOpen()) syncSettings();
+  }
+
+  function openSettings() {
+    if (settingsOpen()) return;
+    settingsReturnFocus = document.activeElement;
+    settingsPreviousInert = { main: !!$("main").inert, sidebar: !!$("sidebar").inert };
+    $("main").inert = true;
+    $("sidebar").inert = true;
+    $("settings-backdrop").hidden = false;
+    $("settings-drawer").hidden = false;
+    document.body.classList.add("settings-open");
+    syncSettings();
+    var close = $("settings-close");
+    if (close && typeof close.focus === "function") close.focus();
+  }
+
+  function closeSettings() {
+    if (!settingsOpen()) return;
+    $("settings-drawer").hidden = true;
+    $("settings-backdrop").hidden = true;
+    var inert = settingsPreviousInert || { main: false, sidebar: false };
+    settingsPreviousInert = null;
+    $("main").inert = inert.main;
+    $("sidebar").inert = inert.sidebar;
+    document.body.classList.remove("settings-open");
+    var target = settingsReturnFocus;
+    settingsReturnFocus = null;
+    var canFocus = target && typeof target.focus === "function" &&
+      (typeof document.contains !== "function" || document.contains(target));
+    if (canFocus) target.focus();
+    else {
+      var opener = $("topbar-settings");
+      if (opener && typeof opener.focus === "function") opener.focus();
+    }
+  }
+
+  function resetAllPreferences() {
+    try {
+      if (window.WisdomPrefs && typeof window.WisdomPrefs.reset === "function") {
+        window.WisdomPrefs.reset();
+      } else {
+        var root = document.documentElement;
+        if (root) {
+          root.dataset.readingFont = "sans";
+          root.dataset.readingSize = "standard";
+          root.dataset.readingWidth = "comfortable";
+          root.dataset.sidebarDensity = "comfortable";
+          root.dataset.chatLayout = "split";
+          root.dataset.libraryView = "grid";
+          root.dataset.sidebarCollapsed = "false";
+          root.dataset.chatPrompts = "true";
+          root.dataset.defaultTemplate = "auto";
+        }
+      }
+    } catch (e) {}
+    applyPrefsToUI();
+    syncSettings();
+    announce("Preferences reset to defaults");
+  }
+
+  function bindSettingsControls() {
+    buildSettingsThemes();
+    eachNode("#settings-drawer [data-pref]", function (btn) {
+      btn.addEventListener("click", function () {
+        var patch = {};
+        patch[btn.dataset.pref] = btn.dataset.value;
+        setPrefs(patch);
+        syncSettings();
+      });
+    });
+    eachNode("#settings-drawer [data-pref-bool]", function (input) {
+      input.addEventListener("change", function () {
+        var patch = {};
+        patch[input.dataset.prefBool] = !!input.checked;
+        setPrefs(patch);
+        syncSettings();
+      });
+    });
+    eachNode(".chat-prompt", function (btn) {
+      btn.addEventListener("click", function () {
+        var text = btn.dataset.prompt || btn.textContent;
+        if (text) setChatInputValue(text);
+      });
+    });
+    var drawer = $("settings-drawer");
+    if (drawer) {
+      drawer.addEventListener("keydown", function (event) {
+        if (event.key !== "Tab" || typeof drawer.querySelectorAll !== "function") return;
+        var focusable = Array.prototype.filter.call(
+          drawer.querySelectorAll("button, input, select, a[href]"),
+          function (node) { return !node.disabled && !node.hidden; });
+        if (!focusable.length) return;
+        var first = focusable[0];
+        var last = focusable[focusable.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      });
+    }
+  }
+
   // -- the compose box --
 
   // Tells texts apart without keeping a copy of each.
@@ -1671,7 +2376,7 @@
     if (submissions[id] !== undefined && fingerprint($("text").value) === submissions[id]) {
       setText("");
       templateTouched = false;
-      setTemplate("template", defaultTemplate);
+      setTemplate("template", preferredTemplate());
     }
     forgetSubmission(id);
   }
@@ -1764,7 +2469,7 @@
     if (textWasSent()) setText("");  // Or the next paste would be added to it.
     showCompose();
     templateTouched = false;
-    setTemplate("template", defaultTemplate);
+    setTemplate("template", preferredTemplate());
     $("text").focus();
   }
 
@@ -1808,6 +2513,54 @@
   });
   $("new").addEventListener("click", newSummary);
   $("again").addEventListener("click", newSummary);
+  $("library-new").addEventListener("click", newSummary);
+  $("library-empty-action").addEventListener("click", libraryEmptyAction);
+  $("topbar-library").addEventListener("click", showLibrary);
+  $("brand-home").addEventListener("click", function (event) {
+    event.preventDefault();
+    showLibrary();
+  });
+  $("sidebar-collapse").addEventListener("click", function () {
+    setPrefs({ sidebarCollapsed: !sidebarCollapsedPref() });
+    syncSidebarToggle();
+  });
+  $("open-settings").addEventListener("click", openSettings);
+  $("topbar-settings").addEventListener("click", openSettings);
+  $("settings-close").addEventListener("click", closeSettings);
+  $("settings-done").addEventListener("click", closeSettings);
+  $("settings-backdrop").addEventListener("click", closeSettings);
+  $("settings-reset").addEventListener("click", resetAllPreferences);
+  $("pref-default-template").addEventListener("change", function () {
+    setPrefs({ defaultTemplate: this.value });
+    syncSettings();
+  });
+  $("library-search").addEventListener("input", function () {
+    libraryQuery = this.value;
+    renderLibrary();
+  });
+  $("library-starred").addEventListener("click", function () {
+    libraryStarred = !libraryStarred;
+    this.setAttribute("aria-pressed", libraryStarred ? "true" : "false");
+    renderLibrary();
+  });
+  $("library-genre").addEventListener("change", function () {
+    libraryGenre = this.value;
+    renderLibrary();
+  });
+  $("library-sort").addEventListener("change", function () {
+    librarySort = this.value;
+    renderLibrary();
+  });
+  $("library-view-grid").addEventListener("click", function () {
+    setPrefs({ libraryView: "grid" });
+    syncLibraryViewButtons();
+    renderLibrary();
+  });
+  $("library-view-list").addEventListener("click", function () {
+    setPrefs({ libraryView: "list" });
+    syncLibraryViewButtons();
+    renderLibrary();
+  });
   $("more-detail").addEventListener("click", function () { redoSummary({ direction: "more" }, "Adding detail"); });
   $("less-detail").addEventListener("click", function () { redoSummary({ direction: "less" }, "Condensing the summary"); });
   $("redo-template").addEventListener("change", updateRegenerate);
@@ -1820,7 +2573,13 @@
   $("close-menu").addEventListener("click", closeSidebar);
   $("overlay").addEventListener("click", closeSidebar);
   document.addEventListener("keydown", function (event) {
-    if (event.key === "Escape" && !event.defaultPrevented) closeSidebar();
+    if (event.key === "Escape" && !event.defaultPrevented) {
+      if (settingsOpen()) closeSettings();
+      else closeSidebar();
+    } else if ((event.ctrlKey || event.metaKey) && event.key === ",") {
+      event.preventDefault();
+      openSettings();
+    }
   });
   narrow.addEventListener("change", closeSidebar);
   $("history-search").addEventListener("input", renderHistoryList);
@@ -1880,6 +2639,12 @@
   });
   $("chat-clear").addEventListener("click", clearChat);
   $("chat-level").addEventListener("change", function () { pickChatLevel(this.value); });
+  $("chat-log").addEventListener("scroll", updateChatJump);
+  $("chat-jump").addEventListener("click", function () {
+    var log = $("chat-log");
+    log.scrollTop = log.scrollHeight;
+    updateChatJump();
+  });
   $("copy").addEventListener("click", function () {
     if (!current) return;
     copyText(current.markdown || "").then(function () {
@@ -1917,10 +2682,25 @@
 
   restoreDraft();
   updateCount();
+  bindSettingsControls();
+  if (window.WisdomPrefs && typeof window.WisdomPrefs.onChange === "function") {
+    window.WisdomPrefs.onChange(function () {
+      applyPrefsToUI();
+      if (settingsOpen()) syncSettings();
+    });
+  }
+  if (window.WisdomTheme && typeof window.WisdomTheme.onChange === "function") {
+    window.WisdomTheme.onChange(function () { syncSettingsThemes(); });
+  }
+  applyPrefsToUI();
+  setTemplate("template", preferredTemplate());
   urlId = idFromUrl();
-  setView(urlId ? "" : "compose");
+  urlLibrary = isLibraryHash();
+  if (urlLibrary && !urlId) $("topbar-title").textContent = "Library";
+  setView(urlId ? "" : (urlLibrary ? "library" : "compose"));
   loadConfig();
   loadHistory();
   setInterval(function () { if (!document.hidden) loadHistory(); }, 5000);
   if (urlId) openEntry(urlId);
+  else if (urlLibrary) renderLibrary();
 })();

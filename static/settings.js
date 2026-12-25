@@ -23,6 +23,8 @@
     "summarizer_job_timeout"
   ];
   var AUTO_HINT = "Picks the type that fits the article.";
+  var KEY_MASK = "********";
+  var INHERITED_DISPLAY = ["summarizer_model", "summarizer_base_url"];
 
   function el(tag, className, text) {
     var node = document.createElement(tag);
@@ -173,13 +175,16 @@
   function renderKeyStatus(badgeId, clearBtnId, info, kind) {
     var badge = $(badgeId);
     var clearBtn = $(clearBtnId);
+    var mask = info.masked || (info.configured ? KEY_MASK : "");
+    badge.title = "";
     if (info.source === "settings") {
       badge.className = "badge accent";
-      badge.textContent = "Saved in Settings";
+      badge.textContent = "Saved in Settings · " + mask;
       clearBtn.hidden = false;
     } else if (info.source === "env") {
       badge.className = "badge ok";
-      badge.textContent = info.env_provider ? "From env (" + info.env_provider + ")" : "From environment";
+      badge.textContent = "Configured · " + mask;
+      badge.title = info.env_provider ? "Provided by the server environment (" + info.env_provider + ")" : "Provided by the server environment";
       clearBtn.hidden = true;
     } else {
       badge.className = "badge warn";
@@ -187,7 +192,42 @@
       clearBtn.hidden = true;
     }
     var input = $(kind === "llm" ? "summarizer_api_key" : "jev_api_key");
-    input.placeholder = info.configured ? "Leave blank to keep current key" : "Enter API key";
+    var configured = !!info.configured;
+    input.dataset.configured = configured ? "true" : "false";
+    input.dataset.masked = configured ? "true" : "false";
+    input.type = configured ? "text" : "password";
+    input.value = configured ? mask : "";
+    input.placeholder = configured ? "Leave blank to keep current key" : "Enter API key";
+  }
+
+  function bindSecretInput(id) {
+    var input = $(id);
+    input.addEventListener("focus", function () {
+      if (input.dataset.masked !== "true") return;
+      input.dataset.masked = "false";
+      input.type = "password";
+      input.value = "";
+      input.placeholder = "Leave blank to keep current key";
+    });
+    input.addEventListener("blur", function () {
+      if (input.value.trim() || input.dataset.configured !== "true") return;
+      input.dataset.masked = "true";
+      input.type = "text";
+      input.value = KEY_MASK;
+    });
+  }
+
+  function hasOverride(key) {
+    var values = (state && state.values) || {};
+    return values[key] !== null && values[key] !== undefined && values[key] !== "";
+  }
+
+  function inheritedDisplay(key, data) {
+    var values = data.values || {};
+    if (values[key] !== null && values[key] !== undefined && values[key] !== "") return "";
+    var effective = data.effective || {};
+    var defaults = data.defaults || {};
+    return effective[key] || defaults[key] || "";
   }
 
   function populateForm(data) {
@@ -200,13 +240,18 @@
 
     TEXT_FIELDS.forEach(function (key) {
       var input = $(key);
-      input.value = values[key] || "";
+      var custom = values[key] !== null && values[key] !== undefined && values[key] !== "";
+      var shown = custom ? values[key] : (INHERITED_DISPLAY.indexOf(key) !== -1 ? inheritedDisplay(key, data) : "");
+      input.value = shown || "";
       if (key.indexOf("chat_model_") === 0) {
         input.placeholder = defaults[key] ? "Env: " + defaults[key] : "Same as summarizer model";
       } else {
         input.placeholder = defaults[key] ? "Default: " + defaults[key] : "";
       }
-      setTagVisibility(key, values[key] !== null && values[key] !== undefined && values[key] !== "");
+      input.title = INHERITED_DISPLAY.indexOf(key) !== -1 && !custom
+        ? "Currently inherited from the server environment or default"
+        : "";
+      setTagVisibility(key, custom);
     });
 
     NUMBER_FIELDS.forEach(function (key) {
@@ -233,8 +278,6 @@
 
     $("auto_tag_enabled").checked = effective.auto_tag_enabled !== false;
 
-    $("summarizer_api_key").value = "";
-    $("jev_api_key").value = "";
     renderKeyStatus("llm-key-status", "clear-llm-key", secrets.summarizer_api_key || {}, "llm");
     renderKeyStatus("jev-key-status", "clear-jev-key", secrets.jev_api_key || {}, "jev");
 
@@ -327,7 +370,12 @@
     var patch = {};
     TEXT_FIELDS.forEach(function (key) {
       var val = $(key).value.trim();
-      patch[key] = val || null;
+      if (INHERITED_DISPLAY.indexOf(key) !== -1 && !hasOverride(key) &&
+          val === inheritedDisplay(key, state || {}).trim()) {
+        patch[key] = null;
+      } else {
+        patch[key] = val || null;
+      }
     });
     NUMBER_FIELDS.forEach(function (key) {
       var raw = $(key).value.trim();
@@ -345,9 +393,9 @@
     patch.auto_tag_enabled = $("auto_tag_enabled").checked;
 
     var llmKey = $("summarizer_api_key").value.trim();
-    if (llmKey) patch.summarizer_api_key = llmKey;
+    if (llmKey && llmKey !== KEY_MASK) patch.summarizer_api_key = llmKey;
     var jevKey = $("jev_api_key").value.trim();
-    if (jevKey) patch.jev_api_key = jevKey;
+    if (jevKey && jevKey !== KEY_MASK) patch.jev_api_key = jevKey;
 
     return patch;
   }
@@ -461,6 +509,8 @@
 
   // -- Event wiring --
 
+  bindSecretInput("summarizer_api_key");
+  bindSecretInput("jev_api_key");
   $("settings-form").addEventListener("submit", saveSettings);
   $("settings-form").addEventListener("input", function () {
     showFeedback("");

@@ -20,12 +20,22 @@ import summarize_article
 
 _ROOT = Path(__file__).resolve().parent
 
-# Applies the saved theme before the first paint, so it has to be inline.
+# Applies the saved theme and reading/layout preferences before the first paint,
+# so it has to be inline.
 THEME_BOOT = (
     '(function(){try{var p=localStorage.getItem("wisdom-theme")||"system",v={system:1,paper:1,obs'
     'idian:1,midnight:1,forest:1,sandstone:1};if(!v[p])p="system";var t=p==="system"?(matchMedia('
-    '"(prefers-color-scheme: dark)").matches?"obsidian":"paper"):p;document.documentElement.datas'
-    'et.themePref=p;document.documentElement.dataset.theme=t;}catch(e){}})();'
+    '"(prefers-color-scheme: dark)").matches?"obsidian":"paper"):p,d=document.documentElement;'
+    'd.dataset.themePref=p;d.dataset.theme=t;var q={};try{q=JSON.parse(localStorage.getItem('
+    '"wisdom-prefs")||"{}")||{};}catch(e){}var a={readingFont:{sans:1,serif:1},readingSize:{'
+    'compact:1,standard:1,large:1},readingWidth:{focused:1,comfortable:1,wide:1},sidebarDensity:{'
+    'comfortable:1,compact:1},chatLayout:{split:1,stacked:1},libraryView:{grid:1,list:1}},f={'
+    'readingFont:"sans",readingSize:"standard",readingWidth:"comfortable",sidebarDensity:'
+    '"comfortable",chatLayout:"split",libraryView:"grid"};for(var k in a){d.dataset[k]=typeof q[k]'
+    '==="string"&&a[k][q[k]]?q[k]:f[k];}d.dataset.sidebarCollapsed=q.sidebarCollapsed===true?'
+    '"true":"false";d.dataset.chatPrompts=q.chatPrompts===false?"false":"true";d.dataset.'
+    'defaultTemplate=typeof q.defaultTemplate==="string"&&/^[a-z0-9_]{1,40}$/.test(q.defaultTemplate)'
+    '?q.defaultTemplate:"auto";}catch(e){}})();'
 )
 
 

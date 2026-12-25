@@ -251,6 +251,58 @@ const scenarios = {
     return { reopened, shown, calls: app.calls, saved: app.local["wisdom-chat-level"] };
   },
 
+  async library() {
+    const entries = [
+      entry({ id: "a1", title: "Alpha article", genre: "opinion", genre_label: "Opinion", tags: ["ai", "policy"],
+        starred: true, created_at: "2026-12-24T10:00:00Z", word_count: 300, source_url: "https://example.com/a" }),
+      entry({ id: "a2", title: "Beta article", genre: "research", genre_label: "Research paper", tags: ["health"],
+        starred: false, created_at: "2026-12-23T10:00:00Z", word_count: 500 }),
+    ];
+    const app = start((path) => (path === "api/config" ? [200, CONFIG]
+      : path === "api/history" ? [200, { entries }]
+        : path === "api/history/a1" ? [200, entry({ ...entries[0], redo_options: { more: "detailed", template: true } })]
+          : [200, { messages: [], pending: null, has_source: true }]), "#library");
+    await until(() => app.$("library-cards").querySelectorAll(".library-card").length === 2);
+    const cards = () => app.$("library-cards").querySelectorAll(".library-card").length;
+    const initial = { cards: cards(), meta: app.$("library-meta").textContent, overview: app.$("library-overview").textContent };
+    app.type("library-search", "beta");
+    const searched = { cards: cards(), meta: app.$("library-meta").textContent };
+    app.type("library-search", "");
+    app.$("library-starred").fire("click");
+    const starred = cards();
+    app.$("library-starred").fire("click");
+    app.$("library-tags").querySelectorAll(".library-tag")[0].fire("click");
+    const tagged = cards();
+    app.$("library-tags").querySelectorAll(".library-tag")[0].fire("click");
+    const cardList = app.$("library-cards").querySelectorAll(".library-card");
+    cardList[0].querySelector(".lc-open").fire("click");
+    await until(() => app.view() === "result");
+    return { initial, searched, starred, tagged, opened: { view: app.view(), hash: app.location.hash } };
+  },
+
+  async settingsPanel() {
+    const app = start((path) => basics(path) || (path === "api/history/a1"
+      ? [200, entry({ id: "a1", chat: { messages: [], pending: null, has_source: false } })]
+      : [200, { messages: [], pending: null, has_source: true }]), "#s/a1");
+    await until(() => app.view() === "result");
+    const emptyChat = {
+      emptyVisible: !app.$("chat-empty").hidden,
+      logHidden: app.$("chat-log").hidden,
+      promptsVisible: !app.$("chat-prompts").hidden,
+      clearHidden: app.$("chat-clear").hidden,
+      hint: app.$("chat-hint").textContent,
+    };
+    app.$("topbar-settings").fire("click");
+    const opened = {
+      drawer: !app.$("settings-drawer").hidden,
+      backdrop: !app.$("settings-backdrop").hidden,
+      focused: app.document.activeElement.id,
+    };
+    app.$("settings-close").fire("click");
+    const closed = app.$("settings-drawer").hidden && app.$("settings-backdrop").hidden;
+    return { emptyChat, opened, closed };
+  },
+
   async pollRecovers() {
     let polls = 0;
     const app = start((path) => basics(path) || (path === "api/summarize" ? [202, { job_id: "j", history_id: "h1" }]

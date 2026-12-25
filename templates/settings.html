@@ -402,7 +402,7 @@ __THEME_BOOT__
                   <span class="field-tag" id="tag-summarizer_model" hidden>Custom</span>
                 </div>
                 <input id="summarizer_model" name="summarizer_model" type="text" autocomplete="off" spellcheck="false" aria-describedby="hint-summarizer_model">
-                <p class="field-hint" id="hint-summarizer_model">Model ID sent to your provider. Leave blank to use the default.</p>
+                <p class="field-hint" id="hint-summarizer_model">Model ID sent to your provider. Shows the value in use; clear it to inherit the default.</p>
               </div>
 
               <div class="field full">
@@ -416,7 +416,7 @@ __THEME_BOOT__
                   <button class="preset-btn" type="button" data-url-preset="https://api.openai.com/v1">OpenAI</button>
                   <button class="preset-btn" type="button" data-url-preset="">Inherit default</button>
                 </div>
-                <p class="field-hint" id="hint-summarizer_base_url">OpenAI-compatible chat completions base URL.</p>
+                <p class="field-hint" id="hint-summarizer_base_url">OpenAI-compatible chat completions base URL. Shows the value in use; clear it to inherit the default.</p>
               </div>
 
               <div class="field full">
@@ -428,7 +428,7 @@ __THEME_BOOT__
                   <input id="summarizer_api_key" name="summarizer_api_key" type="password" autocomplete="new-password" spellcheck="false" placeholder="Leave blank to keep current key" aria-describedby="hint-summarizer_api_key">
                   <button class="ghost" id="clear-llm-key" type="button" hidden>Remove saved key</button>
                 </div>
-                <p class="field-hint" id="hint-summarizer_api_key">Stored privately on the server (0600) and never shown again after saving.</p>
+                <p class="field-hint" id="hint-summarizer_api_key">Stored privately on the server (0600). Asterisks mean a key is set; type a new key to replace it.</p>
               </div>
 
               <div class="field full">
@@ -592,7 +592,7 @@ __THEME_BOOT__
                   <input id="jev_api_key" name="jev_api_key" type="password" autocomplete="new-password" spellcheck="false" placeholder="Enter Jev API key" aria-describedby="hint-jev_api_key">
                   <button class="ghost" id="clear-jev-key" type="button" hidden>Remove saved key</button>
                 </div>
-                <p class="field-hint" id="hint-jev_api_key">Stored privately on the server (0600) and never displayed again. Leave blank to keep the current key.</p>
+                <p class="field-hint" id="hint-jev_api_key">Stored privately on the server (0600). Asterisks mean a key is set; type a new key to replace it.</p>
               </div>
             </div>
           </section>

@@ -13,14 +13,26 @@ __THEME_BOOT__
 <link rel="stylesheet" href="theme.css">
 <style>
   a { color: var(--accent-text); }
-  .page { max-width: 1020px; margin: 0 auto; padding: 38px 24px 76px; }
-  .hero { max-width: 760px; margin-bottom: 34px; }
+  .page { max-width: 1080px; margin: 0 auto; padding: 38px 24px 80px; }
+  .hero {
+    position: relative; overflow: hidden; max-width: none; margin-bottom: 22px;
+    padding: clamp(24px, 4vw, 40px); border-radius: 24px;
+    background: var(--surface); border: 1px solid var(--border);
+    box-shadow: var(--shadow), inset 0 1px 0 var(--surface-highlight);
+  }
+  .hero::before {
+    content: ""; position: absolute; inset: 0; pointer-events: none;
+    background:
+      radial-gradient(560px 280px at 90% -20%, var(--accent-soft) 0%, transparent 70%),
+      radial-gradient(420px 240px at 62% 120%, var(--punchline-bg) 0%, transparent 72%);
+  }
+  .hero > * { position: relative; }
   .hero h2 {
-    margin: 0 0 14px;
-    font-size: clamp(32px, 4.5vw, 48px); font-weight: 700; line-height: 1.08;
+    margin: 0 0 14px; max-width: 700px;
+    font-size: clamp(32px, 4.5vw, 48px); font-weight: 700; line-height: 1.06;
     letter-spacing: -.035em; color: var(--ink);
   }
-  .hero p { margin: 0 0 22px; max-width: 660px; color: var(--ink-soft); font-size: 16px; line-height: 1.65; }
+  .hero p:not(.eyebrow):not(.origin) { margin: 0 0 22px; max-width: 660px; color: var(--ink-soft); font-size: 16px; line-height: 1.65; }
   .download {
     padding: 13px 22px; border-radius: 12px; font-size: 14.5px;
   }
@@ -31,7 +43,7 @@ __THEME_BOOT__
   .origin { margin: 14px 0 0; font-size: 13px; color: var(--muted); }
   .origin code { font-size: 12px; }
 
-  .panel { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(280px, .75fr); gap: 20px; align-items: start; }
+  .panel { display: grid; grid-template-columns: minmax(0, 1.22fr) minmax(280px, .78fr); gap: 18px; align-items: start; }
   .card {
     background: var(--surface); border: 1px solid var(--border);
     border-radius: 20px; padding: 26px;
@@ -44,34 +56,36 @@ __THEME_BOOT__
   .steps { margin: 0; padding: 0; list-style: none; counter-reset: step; }
   .steps li {
     position: relative; counter-increment: step;
-    margin: 0 0 18px; padding-left: 38px; color: var(--ink-soft); line-height: 1.6;
+    margin: 0 0 18px; padding-left: 40px; color: var(--ink-soft); line-height: 1.62;
   }
   .steps li:last-child { margin-bottom: 0; }
   .steps li::before {
     content: counter(step);
     position: absolute; left: 0; top: 1px;
-    width: 24px; height: 24px; border-radius: 8px;
+    width: 26px; height: 26px; border-radius: 9px;
     display: grid; place-items: center;
     background: var(--accent-soft); border: 1px solid var(--accent-border);
     color: var(--accent-text); font: 650 12px/1 var(--font-mono);
   }
   .steps strong { display: block; color: var(--ink); font-size: 14.5px; margin-bottom: 2px; }
 
+  .side { background: var(--surface-elevated); }
   .side h3 { font-size: 19px; }
-  .side ul { margin: 0; padding-left: 18px; color: var(--ink-soft); line-height: 1.6; }
+  .side ul { margin: 0; padding-left: 18px; color: var(--ink-soft); line-height: 1.62; }
   .side li { margin: 0 0 11px; }
   .side li:last-child { margin-bottom: 0; }
   .side strong { color: var(--ink); }
   .note {
-    margin: 20px 0 0; padding: 15px 17px; border-radius: 12px;
+    margin: 20px 0 0; padding: 15px 17px; border-radius: 13px;
     border: 1px solid var(--accent-border); border-left: 3.5px solid var(--accent-text);
     background: var(--accent-soft);
-    color: var(--ink-soft); font-size: 13.5px; line-height: 1.58;
+    color: var(--ink-soft); font-size: 13.5px; line-height: 1.6;
   }
-  .fine { margin: 26px 0 0; color: var(--muted); font-size: 12.5px; line-height: 1.65; }
+  .fine { margin: 26px 0 0; color: var(--muted); font-size: 12.5px; line-height: 1.68; }
   .fine code { font-size: 11.5px; }
   @media (max-width: 760px) {
-    .page { padding: 24px 16px 56px; }
+    .page { padding: 22px 16px 58px; }
+    .hero { border-radius: 18px; }
     .panel { grid-template-columns: 1fr; }
     .card { padding: 20px; border-radius: 16px; }
   }

@@ -56,6 +56,7 @@ class SettingsStoreTests(unittest.TestCase):
         self.assertFalse(snap["has_overrides"])
         self.assertIsNone(snap["values"]["summarizer_model"])
         self.assertEqual(snap["effective"]["summarizer_model"], "anthropic/claude-haiku")
+        self.assertEqual(snap["effective"]["summarizer_base_url"], "https://openrouter.ai/api/v1")
         self.assertEqual(snap["effective"]["summarizer_reasoning"], "low")
         self.assertEqual(snap["effective"]["max_jobs"], 4)
         self.assertEqual(snap["effective"]["default_template"], "auto")
@@ -64,6 +65,8 @@ class SettingsStoreTests(unittest.TestCase):
         self.assertTrue(snap["effective"]["auto_tag_enabled"])
         self.assertEqual(snap["secrets"]["summarizer_api_key"]["source"], "env")
         self.assertEqual(snap["secrets"]["summarizer_api_key"]["env_provider"], "OpenRouter")
+        self.assertEqual(snap["secrets"]["summarizer_api_key"]["masked"], "********")
+        self.assertEqual(snap["secrets"]["jev_api_key"]["masked"], "")
         self.assertNotIn("sk-or-env", json.dumps(snap))
 
     def test_update_persists_with_private_permissions_and_hides_secrets(self):
@@ -116,7 +119,9 @@ class SettingsStoreTests(unittest.TestCase):
         self.assertEqual(snap["effective"]["summarizer_deadline"], 600)
         self.assertEqual(snap["effective"]["summarizer_job_timeout"], 720)
         self.assertEqual(snap["secrets"]["summarizer_api_key"]["source"], "settings")
+        self.assertEqual(snap["secrets"]["summarizer_api_key"]["masked"], "********")
         self.assertEqual(snap["secrets"]["jev_api_key"]["source"], "settings")
+        self.assertEqual(snap["secrets"]["jev_api_key"]["masked"], "********")
 
         # Omitting secrets in a later update preserves them.
         settings.update({"summarizer_model": "custom/model-2"})

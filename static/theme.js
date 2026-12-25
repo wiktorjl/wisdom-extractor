@@ -1,10 +1,11 @@
 (function () {
   "use strict";
   var STORAGE_KEY = "wisdom-theme";
+  var PREFS_KEY = "wisdom-prefs";
   var THEMES = [
-    { id: "system", label: "Auto", desc: "Match system", bg: "linear-gradient(135deg,#f7f8fb 50%,#090a0f 50%)", card: "", accent: "#6366f1" },
-    { id: "paper", label: "Paper", desc: "Crisp light", bg: "#f7f8fb", card: "#ffffff", accent: "#4f46e5" },
-    { id: "obsidian", label: "Obsidian", desc: "Sleek dark", bg: "#090a0f", card: "#171a25", accent: "#6366f1" },
+    { id: "system", label: "Auto", desc: "Match system", bg: "linear-gradient(135deg,#f6f7fb 50%,#090a10 50%)", card: "", accent: "#6366f1" },
+    { id: "paper", label: "Paper", desc: "Crisp light", bg: "#f6f7fb", card: "#ffffff", accent: "#4f46e5" },
+    { id: "obsidian", label: "Obsidian", desc: "Sleek dark", bg: "#090a10", card: "#171b27", accent: "#6366f1" },
     { id: "midnight", label: "Midnight", desc: "Nordic slate", bg: "#0b111a", card: "#172334", accent: "#38bdf8" },
     { id: "forest", label: "Forest", desc: "Deep emerald", bg: "#08110e", card: "#152520", accent: "#34d399" },
     { id: "sandstone", label: "Sandstone", desc: "Warm editorial", bg: "#faf5ee", card: "#fffdf9", accent: "#b8522e" }
@@ -12,8 +13,31 @@
   var VALID = {};
   THEMES.forEach(function (t) { VALID[t.id] = t; });
 
+  var PREF_DEFAULTS = {
+    readingFont: "sans",
+    readingSize: "standard",
+    readingWidth: "comfortable",
+    sidebarDensity: "comfortable",
+    chatLayout: "split",
+    chatPrompts: true,
+    defaultTemplate: "auto",
+    sidebarCollapsed: false,
+    libraryView: "grid"
+  };
+
+  var PREF_ALLOWED = {
+    readingFont: { sans: 1, serif: 1 },
+    readingSize: { compact: 1, standard: 1, large: 1 },
+    readingWidth: { focused: 1, comfortable: 1, wide: 1 },
+    sidebarDensity: { comfortable: 1, compact: 1 },
+    chatLayout: { split: 1, stacked: 1 },
+    libraryView: { grid: 1, list: 1 }
+  };
+
   var media = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
   var pickers = [];
+  var themeListeners = [];
+  var prefListeners = [];
 
   function readPref() {
     try {
@@ -37,9 +61,58 @@
       try { localStorage.setItem(STORAGE_KEY, chosen); } catch (e) {}
     }
     syncPickers(chosen, applied);
+    themeListeners.forEach(function (fn) {
+      try { fn(chosen, applied); } catch (e) {}
+    });
     try {
       window.dispatchEvent(new CustomEvent("wisdom-theme-change", { detail: { pref: chosen, applied: applied } }));
     } catch (e) {}
+  }
+
+  function sanitizePrefs(raw) {
+    var out = Object.assign({}, PREF_DEFAULTS);
+    if (!raw || typeof raw !== "object") return out;
+    Object.keys(PREF_ALLOWED).forEach(function (key) {
+      if (typeof raw[key] === "string" && Object.prototype.hasOwnProperty.call(PREF_ALLOWED[key], raw[key])) {
+        out[key] = raw[key];
+      }
+    });
+    if (typeof raw.chatPrompts === "boolean") out.chatPrompts = raw.chatPrompts;
+    if (typeof raw.sidebarCollapsed === "boolean") out.sidebarCollapsed = raw.sidebarCollapsed;
+    if (typeof raw.defaultTemplate === "string" && /^[a-z0-9_]{1,40}$/.test(raw.defaultTemplate)) {
+      out.defaultTemplate = raw.defaultTemplate;
+    }
+    return out;
+  }
+
+  function readAllPrefs() {
+    try {
+      var raw = localStorage.getItem(PREFS_KEY);
+      return sanitizePrefs(raw ? JSON.parse(raw) : null);
+    } catch (e) {
+      return Object.assign({}, PREF_DEFAULTS);
+    }
+  }
+
+  function applyPrefs(prefs, persist) {
+    var clean = sanitizePrefs(prefs);
+    var root = document.documentElement;
+    root.dataset.readingFont = clean.readingFont;
+    root.dataset.readingSize = clean.readingSize;
+    root.dataset.readingWidth = clean.readingWidth;
+    root.dataset.sidebarDensity = clean.sidebarDensity;
+    root.dataset.chatLayout = clean.chatLayout;
+    root.dataset.libraryView = clean.libraryView;
+    root.dataset.sidebarCollapsed = clean.sidebarCollapsed ? "true" : "false";
+    root.dataset.chatPrompts = clean.chatPrompts ? "true" : "false";
+    root.dataset.defaultTemplate = clean.defaultTemplate;
+    if (persist) {
+      try { localStorage.setItem(PREFS_KEY, JSON.stringify(clean)); } catch (e) {}
+    }
+    prefListeners.forEach(function (fn) {
+      try { fn(clean); } catch (e) {}
+    });
+    return clean;
   }
 
   function svgEl(pathData, className) {
@@ -205,6 +278,7 @@
   function init() {
     document.querySelectorAll("[data-theme-picker]").forEach(mountPicker);
     applyTheme(readPref(), false);
+    applyPrefs(readAllPrefs(), false);
     document.addEventListener("click", function (event) {
       pickers.forEach(function (p) {
         if (!p.menu.hidden && !p.host.contains(event.target)) {
@@ -220,6 +294,7 @@
     }
     window.addEventListener("storage", function (event) {
       if (event.key === STORAGE_KEY) applyTheme(readPref(), false);
+      if (event.key === PREFS_KEY) applyPrefs(readAllPrefs(), false);
     });
     if (typeof requestAnimationFrame === "function") {
       requestAnimationFrame(function () {
@@ -234,7 +309,20 @@
     }),
     getPreference: readPref,
     getApplied: function () { return document.documentElement.dataset.theme || resolveTheme(readPref()); },
-    setTheme: function (id) { applyTheme(id, true); }
+    setTheme: function (id) { applyTheme(id, true); },
+    onChange: function (fn) { if (typeof fn === "function") themeListeners.push(fn); }
+  };
+
+  window.WisdomPrefs = {
+    defaults: Object.assign({}, PREF_DEFAULTS),
+    getAll: readAllPrefs,
+    get: function (key) { return readAllPrefs()[key]; },
+    set: function (patch) { return applyPrefs(Object.assign(readAllPrefs(), patch), true); },
+    reset: function () {
+      try { localStorage.removeItem(PREFS_KEY); } catch (e) {}
+      return applyPrefs(PREF_DEFAULTS, false);
+    },
+    onChange: function (fn) { if (typeof fn === "function") prefListeners.push(fn); }
   };
 
   if (document.readyState === "loading") {

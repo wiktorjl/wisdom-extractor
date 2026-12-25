@@ -13,48 +13,72 @@ __THEME_BOOT__
 <link rel="stylesheet" href="theme.css">
 <style>
   a { color: inherit; }
-  .page { max-width: 1180px; margin: 0 auto; padding: 38px 24px 76px; }
-  .hero { max-width: 720px; margin-bottom: 34px; }
+  .page { max-width: 1220px; margin: 0 auto; padding: 38px 24px 80px; }
+  .hero {
+    position: relative; overflow: hidden; max-width: none; margin-bottom: 26px;
+    padding: clamp(24px, 4vw, 40px); border-radius: 24px;
+    background: var(--surface); border: 1px solid var(--border);
+    box-shadow: var(--shadow), inset 0 1px 0 var(--surface-highlight);
+  }
+  .hero::before {
+    content: ""; position: absolute; inset: 0; pointer-events: none;
+    background:
+      radial-gradient(520px 260px at 92% -20%, var(--accent-soft) 0%, transparent 70%),
+      radial-gradient(380px 220px at 58% 120%, var(--punchline-bg) 0%, transparent 72%);
+  }
+  .hero > * { position: relative; max-width: 760px; }
   .hero h2 {
     margin: 0 0 12px;
-    font-size: clamp(30px, 4vw, 44px); font-weight: 700; line-height: 1.1;
+    font-size: clamp(30px, 4vw, 44px); font-weight: 700; line-height: 1.08;
     letter-spacing: -.035em; color: var(--ink);
   }
-  .hero p { margin: 0; color: var(--ink-soft); font-size: 16px; line-height: 1.65; }
+  .hero p:not(.eyebrow) { margin: 0; color: var(--ink-soft); font-size: 15.5px; line-height: 1.68; }
+  .hero-strip {
+    display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 20px;
+    font-size: 12.5px; font-weight: 550; color: var(--muted);
+  }
+  .hero-strip span { display: inline-flex; align-items: center; gap: 7px; }
+  .hero-strip span::before {
+    content: ""; width: 6px; height: 6px; border-radius: 50%;
+    background: var(--accent-text); box-shadow: 0 0 0 3px var(--accent-soft);
+  }
 
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap: 18px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
   .type-card {
+    position: relative; display: flex; flex-direction: column;
     background: var(--surface); border: 1px solid var(--border); border-radius: 18px;
-    padding: 22px; box-shadow: var(--shadow), inset 0 1px 0 var(--surface-highlight);
-    display: flex; flex-direction: column;
+    padding: 20px; box-shadow: var(--shadow-sm), inset 0 1px 0 var(--surface-highlight);
     transition: transform .18s ease, border-color .18s ease, box-shadow .18s ease;
   }
-  .type-card:hover { transform: translateY(-2px); border-color: var(--border-strong); }
+  .type-card:hover {
+    transform: translateY(-3px); border-color: var(--border-strong); box-shadow: var(--shadow);
+  }
   .type-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
   .type-index {
     font: 650 11.5px/1 var(--font-mono); letter-spacing: .04em;
     padding: 4px 8px; border-radius: 7px;
-    background: var(--accent-soft); color: var(--accent-text);
+    background: var(--accent-soft); border: 1px solid var(--accent-border); color: var(--accent-text);
   }
   .type-key {
     font: 500 11px/1 var(--font-mono); letter-spacing: .04em;
-    color: var(--muted);
+    padding: 4px 8px; border-radius: 999px;
+    background: var(--surface-2); border: 1px solid var(--border-subtle); color: var(--muted);
   }
   .type-card h2 {
-    margin: 0 0 8px; font-size: 21px; font-weight: 680; line-height: 1.2;
+    margin: 0 0 8px; font-size: 20px; font-weight: 680; line-height: 1.2;
     letter-spacing: -.025em; color: var(--ink);
   }
-  .blurb { margin: 0 0 10px; color: var(--ink-soft); font-size: 13.5px; line-height: 1.58; }
+  .blurb { margin: 0 0 12px; color: var(--ink-soft); font-size: 13.5px; line-height: 1.6; }
   .technique {
-    margin: 0 0 14px; padding: 7px 10px; border-radius: 9px;
-    background: var(--surface-2); border: 1px solid var(--border);
+    margin: 0 0 14px; padding: 8px 11px; border-radius: 10px;
+    background: var(--punchline-bg); border: 1px solid var(--punchline-border);
     color: var(--accent-text); font-size: 12.5px; font-weight: 600; line-height: 1.45;
   }
   .type-card h3 {
     margin: 12px 0 7px; font-size: 10.5px; font-weight: 700; letter-spacing: .12em;
     text-transform: uppercase; color: var(--muted);
   }
-  .fields { margin: 0; padding-left: 17px; font-size: 13px; color: var(--ink-soft); line-height: 1.55; }
+  .fields { margin: 0; padding-left: 17px; font-size: 13px; color: var(--ink-soft); line-height: 1.58; }
   .fields li { margin: 4px 0; }
   .fields strong { color: var(--ink); font-weight: 600; }
   .pills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
@@ -64,12 +88,16 @@ __THEME_BOOT__
     color: var(--ink-soft); font-size: 11.5px; font-weight: 550;
   }
   .note {
-    margin-top: 32px; padding: 18px 20px; border-radius: 14px;
+    margin-top: 28px; padding: 18px 20px; border-radius: 16px;
     border: 1px solid var(--accent-border); border-left: 3.5px solid var(--accent-text);
     background: var(--accent-soft);
-    color: var(--ink-soft); font-size: 14px; line-height: 1.62;
+    color: var(--ink-soft); font-size: 14px; line-height: 1.65;
   }
-  @media (max-width: 640px) { .page { padding: 24px 16px 56px; } }
+  @media (max-width: 640px) {
+    .page { padding: 22px 16px 58px; }
+    .hero { border-radius: 18px; }
+    .type-card { border-radius: 16px; padding: 18px; }
+  }
 </style>
 </head>
 <body>
@@ -100,6 +128,11 @@ __THEME_BOOT__
     technique below that fits that genre — an argument map for opinion, an inverted pyramid for news, IMRaD for
     research, and so on. You can also choose the type yourself: pick a template before you summarize, or on a
     finished summary to write a new version. Quotes in the summary are checked against the source afterwards.</p>
+    <div class="hero-strip" aria-label="Highlights">
+      <span>8 specialized formats</span>
+      <span>Choose a template or auto-detect</span>
+      <span>Quotes verified against the source</span>
+    </div>
   </section>
 
   <div class="grid">__CARDS__</div>

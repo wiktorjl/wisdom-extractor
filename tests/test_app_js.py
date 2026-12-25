@@ -41,6 +41,23 @@ class AppSourceTests(unittest.TestCase):
         self.assertNotIn("__CHAT_LEVEL_LABELS__", pages.INDEX_PAGE)
         self.assertNotRegex(pages.INDEX_PAGE, r"<[^>]*\son[a-z]+=")
 
+    def test_sidebar_links_live_in_settings_instead_of_a_primary_nav(self):
+        self.assertNotIn("sidebar-primary", pages.INDEX_PAGE)
+        self.assertNotIn("nav-library", pages.INDEX_PAGE)
+        settings = pages.INDEX_PAGE.split('id="settings-drawer"', 1)[1]
+        self.assertIn('href="types"', settings)
+        self.assertIn('href="extension"', settings)
+
+    def test_redo_controls_are_compact_icon_buttons(self):
+        redo = pages.INDEX_PAGE.split('id="redo-actions"', 1)[1].split('<p class="redo-hint"', 1)[0]
+        self.assertNotIn("<label", redo)
+        for control in ("more-detail", "less-detail", "regenerate"):
+            tag = redo.split(f'id="{control}"', 1)[1].split(">", 1)[0]
+            self.assertIn("aria-label=", tag)
+            self.assertIn("title=", tag)
+        select = redo.split('id="redo-template"', 1)[1].split(">", 1)[0]
+        self.assertIn('aria-label="Summary template"', select)
+
 
 @unittest.skipUnless(NODE, "node is not installed")
 class AppBehaviourTests(unittest.TestCase):
@@ -96,6 +113,28 @@ class AppBehaviourTests(unittest.TestCase):
         self.assertTrue(result["shown"].startswith("Smart · "), result["shown"])
         self.assertEqual(result["calls"], [["POST", "api/history/a1/chat", {"message": "Why?", "level": "fast"}]])
         self.assertEqual(result["saved"], "fast")
+
+    def test_library_explores_filters_and_opens_saved_summaries(self):
+        result = self.results["library"]
+        self.assertEqual(result["initial"]["cards"], 2)
+        self.assertEqual(result["initial"]["meta"], "2 summaries")
+        self.assertIn("2summaries1starred3tags", result["initial"]["overview"])
+        self.assertEqual(result["searched"], {"cards": 1, "meta": "Showing 1 of 2 summaries"})
+        self.assertEqual(result["starred"], 1)
+        self.assertEqual(result["tagged"], 1)
+        self.assertEqual(result["opened"], {"view": "result", "hash": "#s/a1"})
+
+    def test_chat_empty_state_and_settings_panel(self):
+        result = self.results["settingsPanel"]
+        self.assertEqual(result["emptyChat"], {
+            "emptyVisible": True,
+            "logHidden": True,
+            "promptsVisible": True,
+            "clearHidden": True,
+            "hint": "This summary was saved without its source, so answers draw on the summary alone.",
+        })
+        self.assertEqual(result["opened"], {"drawer": True, "backdrop": True, "focused": "settings-close"})
+        self.assertTrue(result["closed"])
 
     def test_polling_survives_short_interruptions(self):
         self.assertEqual(self.results["pollRecovers"], {"recovered": True, "polls": 3, "waits": [1000, 2000]})

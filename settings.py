@@ -534,23 +534,27 @@ def _secret_status(saved: dict[str, Any]) -> dict[str, Any]:
 
     saved_llm = bool((saved.get("summarizer_api_key") or "").strip())
     env_llm = env_provider is not None
+    llm_configured = saved_llm or env_llm
 
     saved_jev = bool((saved.get("jev_api_key") or "").strip())
     env_jev = bool(jev.api_key_from_env())
+    jev_configured = saved_jev or env_jev
 
     return {
         "summarizer_api_key": {
-            "configured": saved_llm or env_llm,
+            "configured": llm_configured,
             "source": "settings" if saved_llm else ("env" if env_llm else "none"),
             "saved": saved_llm,
             "env_configured": env_llm,
             "env_provider": env_provider,
+            "masked": "********" if llm_configured else "",
         },
         "jev_api_key": {
-            "configured": saved_jev or env_jev,
+            "configured": jev_configured,
             "source": "settings" if saved_jev else ("env" if env_jev else "none"),
             "saved": saved_jev,
             "env_configured": env_jev,
+            "masked": "********" if jev_configured else "",
         },
     }
 
