@@ -234,16 +234,10 @@
     button.hidden = !retry;
   }
 
-  function updateNavActive(next) {
-    var topLib = $("topbar-library");
-    if (topLib) topLib.setAttribute("aria-pressed", next === "library" ? "true" : "false");
-  }
-
   function setView(next) {
     Object.keys(VIEW_HEADINGS).forEach(function (id) { $(id).hidden = id !== next; });
     view = next;
     $("content").dataset.view = next;
-    updateNavActive(next);
     var name = $("topbar-title").textContent;
     document.title = (next === "result" ? name + " · " : next === "library" ? "Library · " :
       next === "failed" ? "Failed: " + name + " · " :
@@ -2515,7 +2509,6 @@
   $("again").addEventListener("click", newSummary);
   $("library-new").addEventListener("click", newSummary);
   $("library-empty-action").addEventListener("click", libraryEmptyAction);
-  $("topbar-library").addEventListener("click", showLibrary);
   $("brand-home").addEventListener("click", function (event) {
     event.preventDefault();
     showLibrary();

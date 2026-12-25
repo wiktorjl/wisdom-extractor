@@ -44,6 +44,8 @@ class AppSourceTests(unittest.TestCase):
     def test_sidebar_links_live_in_settings_instead_of_a_primary_nav(self):
         self.assertNotIn("sidebar-primary", pages.INDEX_PAGE)
         self.assertNotIn("nav-library", pages.INDEX_PAGE)
+        self.assertNotIn("topbar-library", pages.INDEX_PAGE)
+        self.assertNotIn('class="ext-link"', pages.INDEX_PAGE)
         settings = pages.INDEX_PAGE.split('id="settings-drawer"', 1)[1]
         self.assertIn('href="types"', settings)
         self.assertIn('href="extension"', settings)
