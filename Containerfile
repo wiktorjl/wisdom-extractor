@@ -1,6 +1,6 @@
 # Image for the Wisdom Extractor web UI. Build with:
 #   podman build --build-arg WISDOM_APP_VERSION="$(python3 app_version.py)" -t localhost/wisdom-extractor:latest .
-FROM docker.io/library/python:3.12-slim
+FROM docker.io/library/python:3.15-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
